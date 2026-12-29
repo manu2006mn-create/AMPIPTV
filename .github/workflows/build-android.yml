@@ -96,7 +96,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create test-aplicatie-noua dist/*.apk dist/version-android.json \
-            --title "AMPIPTV aplicatie noua - test" \
-            --notes "APK de test AMPIPTV. AMPIPTV-universal.apk merge pe toate: stick Fire TV, televizor, telefon Android si emulator. Variantele pe arhitectura raman ca alternativa mai mica." \
-            --prerelease \
+          || gh release upload test-aplicatie-noua dist/*.apk dist/version-android.json --clobber
