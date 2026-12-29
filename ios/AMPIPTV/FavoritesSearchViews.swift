@@ -280,6 +280,23 @@ struct SettingsView: View {
                 }
                 .listRowBackground(Theme.surfaceMuted)
 
+                Section("Ghid TV și actualizare") {
+                    LabeledContent("Versiune", value: app.installedVersionName)
+                    Text(app.epgStatus)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.silver)
+                    Button("Reîmprospătează ghidul TV (EPG)") {
+                        app.loadEpgInBackground(force: true)
+                    }
+                    Button("Verifică actualizări") {
+                        app.checkForUpdate(manual: true)
+                    }
+                    Text("Pe iPhone actualizarea se instalează prin AltStore/SideStore, din release-ul ios-test de pe GitHub.")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.silver)
+                }
+                .listRowBackground(Theme.surfaceMuted)
+
                 Section("Activare") {
                     Button("Schimbă e-mailul") { app.changeEmail() }
                     Button("Resetează activarea", role: .destructive) {

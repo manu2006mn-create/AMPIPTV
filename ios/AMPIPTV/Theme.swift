@@ -207,7 +207,23 @@ struct ChannelRow: View {
                             .foregroundStyle(Theme.textPrimary)
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
-                        if showGroup {
+                        if channel.section == .live {
+                            if let programme = app.nowProgramme(for: channel) {
+                                Text("▶ \(programme.title) · până la \(EpgTime.format(programme.stop))")
+                                    .font(.caption)
+                                    .foregroundStyle(Theme.silver)
+                                    .lineLimit(1)
+                                ProgressView(value: programme.progress(Date()))
+                                    .tint(Theme.accent)
+                            } else {
+                                Text(showGroup
+                                     ? "\(channel.group) · Program indisponibil"
+                                     : "Program indisponibil")
+                                    .font(.caption)
+                                    .foregroundStyle(Theme.silverDim)
+                                    .lineLimit(1)
+                            }
+                        } else if showGroup {
                             Text(channel.group)
                                 .font(.caption)
                                 .foregroundStyle(Theme.silverDim)
@@ -335,5 +351,15 @@ struct ScreenTitle: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+
+/// Ora locală HH:mm pentru programele EPG (fusul dispozitivului).
+enum EpgTime {
+    static func format(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm"
+        return formatter.string(from: date)
     }
 }

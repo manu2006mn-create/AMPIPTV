@@ -24,6 +24,9 @@ final class Store {
         static let watchHistory = "watch_history"
         static let customPlaylistActive = "custom_playlist_active"
         static let customPlaylistName = "custom_playlist_name"
+        static let epgSource = "epg_source"
+        static let epgFetchedAt = "epg_fetched_at"
+        static let updateSnoozedAt = "update_snoozed_at"
     }
     private let keychainService = "com.ampiptv.app.ios"
     private let keychainAccount = "device_secret"
@@ -174,6 +177,45 @@ final class Store {
         var set = favorites()
         if favorite { set.insert(key) } else { set.remove(key) }
         defaults.set(Array(set), forKey: Keys.favorites)
+    }
+
+    // MARK: - Cache ghid TV (EPG XMLTV)
+
+    private var epgURL: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("epg.xml")
+    }
+
+    func readEpgCache() -> Data? {
+        guard let data = try? Data(contentsOf: epgURL), !data.isEmpty else {
+            return nil
+        }
+        return data
+    }
+
+    func saveEpgCache(_ data: Data, source: String) {
+        try? data.write(to: epgURL, options: .atomic)
+        defaults.set(source, forKey: Keys.epgSource)
+        defaults.set(Date().timeIntervalSince1970, forKey: Keys.epgFetchedAt)
+    }
+
+    var epgSourceUrl: String? { defaults.string(forKey: Keys.epgSource) }
+
+    var epgFetchedAt: Date? {
+        let value = defaults.double(forKey: Keys.epgFetchedAt)
+        return value > 0 ? Date(timeIntervalSince1970: value) : nil
+    }
+
+    /// Când a amânat utilizatorul actualizarea („Mai târziu”).
+    var updateSnoozedAt: Date? {
+        get {
+            let value = defaults.double(forKey: Keys.updateSnoozedAt)
+            return value > 0 ? Date(timeIntervalSince1970: value) : nil
+        }
+        set {
+            defaults.set(newValue?.timeIntervalSince1970 ?? 0,
+                         forKey: Keys.updateSnoozedAt)
+        }
     }
 
     // MARK: - Keychain

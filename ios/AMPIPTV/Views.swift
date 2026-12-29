@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Rutele de navigație din fiecare tab (grup, player, setări…).
 enum Route: Hashable {
@@ -9,12 +10,13 @@ enum Route: Hashable {
 }
 
 enum AppTab: String, CaseIterable {
-    case home, catalog, favorites, search
+    case home, catalog, guide, favorites, search
 
     var title: String {
         switch self {
         case .home: return "Acasă"
         case .catalog: return "Catalog"
+        case .guide: return "Ghid TV"
         case .favorites: return "Favorite"
         case .search: return "Căutare"
         }
@@ -24,6 +26,7 @@ enum AppTab: String, CaseIterable {
         switch self {
         case .home: return "house.fill"
         case .catalog: return "square.grid.2x2.fill"
+        case .guide: return "calendar.badge.clock"
         case .favorites: return "star.fill"
         case .search: return "magnifyingglass"
         }
@@ -68,6 +71,22 @@ struct ContentView: View {
         .task {
             try? await Task.sleep(nanoseconds: 1_200_000_000)
             withAnimation(.easeOut(duration: 0.35)) { showSplash = false }
+        }
+        .alert("Actualizare disponibilă", isPresented: Binding(
+            get: { app.updateAvailable != nil },
+            set: { if !$0 { app.snoozeUpdate() } })) {
+            Button("Deschide release-ul") {
+                if let url = URL(string: UpdateChecker.releaseURL) {
+                    UIApplication.shared.open(url)
+                }
+                app.snoozeUpdate()
+            }
+            Button("Mai târziu", role: .cancel) { app.snoozeUpdate() }
+        } message: {
+            Text("Există AMPIPTV \(app.updateAvailable?.versionName ?? "") " +
+                 "(acum ai \(app.installedVersionName)). Pe iPhone actualizarea " +
+                 "se instalează prin AltStore/SideStore: descarcă AMPIPTV.ipa " +
+                 "din release-ul ios-test și deschide-l cu AltStore.")
         }
         .alert("AMPIPTV", isPresented: Binding(
             get: { app.errorMessage != nil },
@@ -231,6 +250,7 @@ struct MainTabView: View {
     @State private var showAddPlaylist = false
     @State private var homePath: [Route] = []
     @State private var catalogPath: [Route] = []
+    @State private var guidePath: [Route] = []
     @State private var favoritesPath: [Route] = []
     @State private var searchPath: [Route] = []
 
@@ -251,6 +271,12 @@ struct MainTabView: View {
                 }
                 .opacity(selectedTab == .catalog ? 1 : 0)
                 .allowsHitTesting(selectedTab == .catalog)
+
+                tabStack(path: $guidePath) {
+                    GuideView(openRoute: { guidePath.append($0) })
+                }
+                .opacity(selectedTab == .guide ? 1 : 0)
+                .allowsHitTesting(selectedTab == .guide)
 
                 tabStack(path: $favoritesPath) {
                     FavoritesView(openRoute: { favoritesPath.append($0) },
@@ -301,6 +327,7 @@ struct MainTabView: View {
         switch selectedTab {
         case .home: path = homePath
         case .catalog: path = catalogPath
+        case .guide: path = guidePath
         case .favorites: path = favoritesPath
         case .search: path = searchPath
         }
@@ -315,6 +342,8 @@ struct MainTabView: View {
             if homePath.last != .player(channel) { homePath.append(.player(channel)) }
         case .catalog:
             if catalogPath.last != .player(channel) { catalogPath.append(.player(channel)) }
+        case .guide:
+            if guidePath.last != .player(channel) { guidePath.append(.player(channel)) }
         case .favorites:
             if favoritesPath.last != .player(channel) { favoritesPath.append(.player(channel)) }
         case .search:
@@ -343,6 +372,7 @@ struct MainTabView: View {
             .offset(y: -14)
             .accessibilityLabel("Adaugă playlist")
 
+            tabButton(.guide)
             tabButton(.favorites)
             tabButton(.search)
         }

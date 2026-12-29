@@ -164,6 +164,30 @@ enum M3uParser {
         return .live
     }
 
+    /// Adresele ghidului TV (XMLTV) din antetul `#EXTM3U`:
+    /// `url-tvg`, `x-tvg-url` sau `tvg-url`, eventual mai multe separate
+    /// prin virgulă. Doar http(s), în ordine, fără duplicate.
+    static func epgUrls(_ content: String) -> [String] {
+        for rawLine in content.components(separatedBy: .newlines) {
+            var line = rawLine.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("\u{FEFF}") { line.removeFirst() }
+            if line.isEmpty { continue }
+            guard line.lowercased().hasPrefix("#extm3u") else { return [] }
+            let attrs = parseAttributes(line)
+            guard let raw = attrs["url-tvg"] ?? attrs["x-tvg-url"] ?? attrs["tvg-url"]
+            else { return [] }
+            var seen = Set<String>()
+            return raw.split(separator: ",")
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter {
+                    ($0.lowercased().hasPrefix("http://")
+                        || $0.lowercased().hasPrefix("https://"))
+                        && seen.insert($0).inserted
+                }
+        }
+        return []
+    }
+
     private static func parseAttributes(_ head: String) -> [String: String] {
         var attrs: [String: String] = [:]
         let pattern = #"([\w-]+)\s*=\s*(?:"([^"]*)"|([^\s,]+))"#

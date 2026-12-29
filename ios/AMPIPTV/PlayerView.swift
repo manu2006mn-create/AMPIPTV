@@ -1,3 +1,4 @@
+import AVFoundation
 import AVKit
 import SwiftUI
 
@@ -10,6 +11,21 @@ final class PlaybackController: ObservableObject {
     @Published private(set) var channel: Channel?
     @Published private(set) var player: AVPlayer?
     @Published private(set) var isPlaying = false
+    /// Pistele din stream: subtitrări (legible) și audio (audible).
+    @Published private(set) var subtitleTracks: [TrackInfo] = []
+    @Published private(set) var audioTracks: [TrackInfo] = []
+    @Published private(set) var selectedSubtitleIndex: Int?
+    @Published private(set) var selectedAudioIndex: Int?
+
+    struct TrackInfo: Identifiable, Equatable {
+        let id: Int
+        let label: String
+    }
+
+    private var legibleGroup: AVMediaSelectionGroup?
+    private var audibleGroup: AVMediaSelectionGroup?
+    private var legibleOptions: [AVMediaSelectionOption] = []
+    private var audibleOptions: [AVMediaSelectionOption] = []
 
     /// Pornește canalul. Întoarce true doar dacă e o pornire nouă
     /// (pentru istoricul „Cele mai vizionate”); reluarea aceluiași canal
@@ -39,7 +55,16 @@ final class PlaybackController: ObservableObject {
         channel = newChannel
         player = avPlayer
         isPlaying = true
+        subtitleTracks = []
+        audioTracks = []
+        selectedSubtitleIndex = nil
+        selectedAudioIndex = nil
+        legibleGroup = nil
+        audibleGroup = nil
+        legibleOptions = []
+        audibleOptions = []
         avPlayer.play()
+        Task { await refreshTracks() }
         return true
     }
 
@@ -59,11 +84,89 @@ final class PlaybackController: ObservableObject {
         player = nil
         channel = nil
         isPlaying = false
+        subtitleTracks = []
+        audioTracks = []
+        selectedSubtitleIndex = nil
+        selectedAudioIndex = nil
+        legibleGroup = nil
+        audibleGroup = nil
+        legibleOptions = []
+        audibleOptions = []
+    }
+
+    /// Citește pistele de subtitrare/audio din streamul curent.
+    func refreshTracks() async {
+        guard let item = player?.currentItem else { return }
+        let asset = item.asset
+        if let group = try? await asset.loadMediaSelectionGroup(for: .legible) {
+            legibleGroup = group
+            legibleOptions = group.options
+            subtitleTracks = group.options.enumerated().map { index, option in
+                TrackInfo(id: index, label: Self.trackLabel(option, fallback: "Subtitrare \(index + 1)"))
+            }
+            if let selected = item.currentMediaSelection.selectedMediaOption(in: group),
+               let index = group.options.firstIndex(of: selected) {
+                selectedSubtitleIndex = index
+            } else {
+                selectedSubtitleIndex = nil
+            }
+        } else {
+            legibleGroup = nil
+            legibleOptions = []
+            subtitleTracks = []
+            selectedSubtitleIndex = nil
+        }
+        if let group = try? await asset.loadMediaSelectionGroup(for: .audible) {
+            audibleGroup = group
+            audibleOptions = group.options
+            audioTracks = group.options.enumerated().map { index, option in
+                TrackInfo(id: index, label: Self.trackLabel(option, fallback: "Audio \(index + 1)"))
+            }
+            if let selected = item.currentMediaSelection.selectedMediaOption(in: group),
+               let index = group.options.firstIndex(of: selected) {
+                selectedAudioIndex = index
+            }
+        } else {
+            audibleGroup = nil
+            audibleOptions = []
+            audioTracks = []
+            selectedAudioIndex = nil
+        }
+    }
+
+    /// Alege subtitrarea; nil = „Fără subtitrare”. Aplicare imediată.
+    func selectSubtitle(_ index: Int?) {
+        guard let item = player?.currentItem, let group = legibleGroup else { return }
+        if let index, legibleOptions.indices.contains(index) {
+            item.select(legibleOptions[index], in: group)
+            selectedSubtitleIndex = index
+        } else {
+            item.select(nil, in: group)
+            selectedSubtitleIndex = nil
+        }
+    }
+
+    func selectAudio(_ index: Int) {
+        guard let item = player?.currentItem, let group = audibleGroup,
+              audibleOptions.indices.contains(index) else { return }
+        item.select(audibleOptions[index], in: group)
+        selectedAudioIndex = index
+    }
+
+    private static func trackLabel(_ option: AVMediaSelectionOption,
+                                   fallback: String) -> String {
+        let name = option.displayName.trimmingCharacters(in: .whitespaces)
+        if !name.isEmpty { return name }
+        if let language = option.locale?.languageCode {
+            return Locale(identifier: "ro")
+                .localizedString(forLanguageCode: language) ?? language
+        }
+        return fallback
     }
 }
 
 /// Ecranul de redare: video sus, grup + logo + nume, buton de favorit și
-/// secțiunea „Program” (fără EPG deocamdată, spus onest).
+/// secțiunea „Program” cu EPG real (acum/urmează + ziua), subtitrări/audio.
 /// La revenirea în listă redarea NU se oprește: continuă în mini-player.
 struct PlayerView: View {
     @EnvironmentObject var app: AppState
@@ -74,6 +177,8 @@ struct PlayerView: View {
     /// pornire și la atingere, apoi dispare automat după ~4 secunde.
     @State private var showOverlay = true
     @State private var hideOverlayTask: Task<Void, Never>?
+    @State private var showSubtitlePicker = false
+    @State private var showAudioPicker = false
 
     var body: some View {
         ZStack {
@@ -140,6 +245,36 @@ struct PlayerView: View {
                         .accessibilityLabel("Oprește redarea")
                     }
 
+                    HStack(spacing: 12) {
+                        Button {
+                            Task {
+                                await playback.refreshTracks()
+                                showSubtitlePicker = true
+                            }
+                        } label: {
+                            Label(playback.subtitleTracks.isEmpty
+                                  ? "Fără subtitrări disponibile" : "Subtitrări",
+                                  systemImage: "captions.bubble")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(PrimaryButtonStyle(
+                            enabled: !playback.subtitleTracks.isEmpty))
+
+                        Button {
+                            Task {
+                                await playback.refreshTracks()
+                                showAudioPicker = true
+                            }
+                        } label: {
+                            Label(playback.audioTracks.count > 1
+                                  ? "Audio" : "Audio (o singură pistă)",
+                                  systemImage: "speaker.wave.2")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(PrimaryButtonStyle(
+                            enabled: playback.audioTracks.count > 1))
+                    }
+
                     programSection
                 }
                 .padding(.horizontal, 16)
@@ -164,6 +299,42 @@ struct PlayerView: View {
             hideOverlayTask?.cancel()
             hideOverlayTask = nil
         }
+        .confirmationDialog("Subtitrări", isPresented: $showSubtitlePicker,
+                            titleVisibility: .visible) {
+            Button("Fără subtitrare") { playback.selectSubtitle(nil) }
+            ForEach(playback.subtitleTracks) { track in
+                Button(playback.selectedSubtitleIndex == track.id
+                       ? "✓ \(track.label)" : track.label) {
+                    playback.selectSubtitle(track.id)
+                }
+            }
+            Button("Anulează", role: .cancel) {}
+        } message: {
+            Text(playback.subtitleTracks.isEmpty
+                 ? "Fără subtitrări disponibile pentru acest canal."
+                 : "Alege pista de subtitrare.")
+        }
+        .confirmationDialog("Audio", isPresented: $showAudioPicker,
+                            titleVisibility: .visible) {
+            ForEach(playback.audioTracks) { track in
+                Button(playback.selectedAudioIndex == track.id
+                       ? "✓ \(track.label)" : track.label) {
+                    playback.selectAudio(track.id)
+                }
+            }
+            Button("Anulează", role: .cancel) {}
+        } message: {
+            Text(playback.audioTracks.count > 1
+                 ? "Alege pista audio."
+                 : "Nu există piste audio alternative pentru acest canal.")
+        }
+    }
+
+    private var overlayProgrammeText: String {
+        guard let current = app.epg?.nowProgramme(for: channel) else {
+            return "Program indisponibil"
+        }
+        return "▶ \(current.title) · \(EpgTime.format(current.start))–\(EpgTime.format(current.stop))"
     }
 
     /// Arată overlay-ul și programează ascunderea lui după ~4 secunde.
@@ -225,9 +396,10 @@ struct PlayerView: View {
                         .font(.headline)
                         .foregroundStyle(Theme.textPrimary)
                         .lineLimit(1)
-                    Text("Program indisponibil")
+                    Text(overlayProgrammeText)
                         .font(.caption)
                         .foregroundStyle(Theme.silver)
+                        .lineLimit(2)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
@@ -247,38 +419,128 @@ struct PlayerView: View {
     }
 
     private var programSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let now = Date()
+        let current = app.epg?.nowProgramme(for: channel, now: now)
+        let next = app.epg?.nextProgramme(for: channel, now: now)
+        let dayStart = Calendar.current.startOfDay(for: now)
+        let dayProgrammes = app.epg?.programmes(
+            for: channel, between: dayStart,
+            and: dayStart.addingTimeInterval(24 * 3600)) ?? []
+        return VStack(alignment: .leading, spacing: 10) {
             Text("Program")
                 .font(.title3.bold())
                 .foregroundStyle(Theme.textPrimary)
-            HStack(spacing: 12) {
-                Image(systemName: "calendar.badge.clock")
-                    .font(.title2)
-                    .foregroundStyle(Theme.accentGradient)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Program indisponibil")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(Theme.textPrimary)
-                    Text("Ghidul TV (EPG) nu este disponibil încă pentru acest canal.")
-                        .font(.caption)
-                        .foregroundStyle(Theme.silver)
+            if current == nil && next == nil {
+                HStack(spacing: 12) {
+                    Image(systemName: "calendar.badge.clock")
+                        .font(.title2)
+                        .foregroundStyle(Theme.accentGradient)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Program indisponibil")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(Theme.textPrimary)
+                        Text("Ghidul TV nu are date pentru acest canal. \(app.epgStatus)")
+                            .font(.caption)
+                            .foregroundStyle(Theme.silver)
+                    }
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
+                .padding(14)
+                .background(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(Theme.surfaceMuted))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(Theme.silverBorder.opacity(0.5), lineWidth: 1))
+            } else {
+                if let current {
+                    programmeCard(
+                        heading: "ACUM",
+                        programme: current,
+                        showProgress: true,
+                        now: now)
+                }
+                if let next {
+                    programmeCard(
+                        heading: "URMEAZĂ",
+                        programme: next,
+                        showProgress: false,
+                        now: now)
+                }
+                if !dayProgrammes.isEmpty {
+                    Text("Astăzi")
+                        .font(.headline)
+                        .foregroundStyle(Theme.silver)
+                        .padding(.top, 6)
+                    LazyVStack(alignment: .leading, spacing: 6) {
+                        ForEach(dayProgrammes) { programme in
+                            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                Text(EpgTime.format(programme.start))
+                                    .font(.subheadline.monospacedDigit())
+                                    .foregroundStyle(programme.isNow(now)
+                                                     ? Theme.accent : Theme.silverDim)
+                                    .frame(width: 52, alignment: .leading)
+                                Text(programme.isNow(now)
+                                     ? "▶ \(programme.title)" : programme.title)
+                                    .font(.subheadline.weight(
+                                        programme.isNow(now) ? .semibold : .regular))
+                                    .foregroundStyle(programme.isNow(now)
+                                                     ? Theme.textPrimary : Theme.silver)
+                                    .lineLimit(2)
+                                Spacer(minLength: 0)
+                            }
+                        }
+                    }
+                    .padding(14)
+                    .background(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(Theme.surfaceMuted))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(Theme.silverBorder.opacity(0.5), lineWidth: 1))
+                }
             }
-            .padding(14)
-            .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(Theme.surfaceMuted))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(Theme.silverBorder.opacity(0.5), lineWidth: 1))
         }
+    }
+
+    private func programmeCard(heading: String, programme: EpgProgramme,
+                               showProgress: Bool, now: Date) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(heading)
+                .font(.caption.weight(.bold))
+                .foregroundStyle(Theme.accent)
+            Text(programme.title)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Theme.textPrimary)
+            Text("\(EpgTime.format(programme.start))–\(EpgTime.format(programme.stop))")
+                .font(.caption)
+                .foregroundStyle(Theme.silver)
+            if showProgress {
+                ProgressView(value: programme.progress(now))
+                    .tint(Theme.accent)
+            }
+            if let description = programme.description, !description.isEmpty {
+                Text(description)
+                    .font(.caption)
+                    .foregroundStyle(Theme.silver)
+                    .lineLimit(4)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Theme.surfaceMuted))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(Theme.silverBorder.opacity(0.5), lineWidth: 1))
     }
 }
 
 /// Mini-playerul de jos: apare după revenirea din ecranul de redare,
 /// redarea continuă; atingerea lui redeschide playerul.
 struct MiniPlayerView: View {
+    @EnvironmentObject var app: AppState
     @ObservedObject var playback: PlaybackController
     let onOpen: (Channel) -> Void
 
@@ -295,7 +557,9 @@ struct MiniPlayerView: View {
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(Theme.textPrimary)
                                 .lineLimit(1)
-                            Text(channel.group)
+                            Text(app.nowProgramme(for: channel).map {
+                                    "▶ \($0.title)"
+                                 } ?? channel.group)
                                 .font(.caption)
                                 .foregroundStyle(Theme.silverDim)
                                 .lineLimit(1)

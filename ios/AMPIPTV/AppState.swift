@@ -36,6 +36,14 @@ final class AppState: ObservableObject {
     @Published var playlistName = "Lista din panou"
     @Published var isCustomPlaylist = false
     @Published var isAddingPlaylist = false
+    /// Ghidul TV (EPG XMLTV) încărcat; nil până sosește / fără date.
+    @Published var epg: EpgIndex?
+    @Published var epgStatus = "Ghidul TV se încarcă…"
+    /// Versiune nouă disponibilă (anunț + îndrumare AltStore).
+    @Published var updateAvailable: UpdateChecker.RemoteVersion?
+    /// Conținutul playlistului afișat acum (pentru sursa EPG url-tvg).
+    private var currentPlaylistContent: String?
+    private var epgLoading = false
 
     /// Playerul partajat: același AVPlayer în ecranul de redare și în
     /// mini-playerul de jos, ca redarea să continue la revenirea în listă.
@@ -58,15 +66,19 @@ final class AppState: ObservableObject {
                 // verificarea aprobării de pe server rulează oricum.
                 if store.isCustomPlaylistActive,
                    let custom = store.readCustomPlaylist() {
+                    currentPlaylistContent = custom
                     channels = M3uParser.parse(custom)
                     playlistName = store.customPlaylistName ?? "Playlist personalizat"
                     isCustomPlaylist = true
                 } else {
-                    channels = M3uParser.parse(content)
+                    currentPlaylistContent = content
+                channels = M3uParser.parse(content)
                     playlistName = "Lista din panou"
                     isCustomPlaylist = false
                 }
                 phase = .ready
+                loadEpgInBackground()
+                checkForUpdate(manual: false)
                 Task { await refreshFromServer(silent: true) }
             } else {
                 phase = .working("Verific activarea…")
@@ -129,11 +141,13 @@ final class AppState: ObservableObject {
             // Dacă e afișat playlistul personalizat, lista din panou se
             // actualizează în fundal, fără să înlocuiască ce vede utilizatorul.
             if !isCustomPlaylist {
+                currentPlaylistContent = content
                 channels = M3uParser.parse(content)
                 playlistName = "Lista din panou"
             }
             phase = .ready
             stopPolling()
+            loadEpgInBackground()
         case .waitingPlaylist:
             if phase != .ready { phase = .waitingPlaylist; startPolling() }
         case .active(let accessActive) where !accessActive:
@@ -260,9 +274,11 @@ final class AppState: ObservableObject {
             let name = url.host.map { "Playlist \($0)" } ?? "Playlist personalizat"
             store.saveCustomPlaylist(content, name: name)
             playback.stop()
+            currentPlaylistContent = content
             channels = parsed
             playlistName = name
             isCustomPlaylist = true
+            loadEpgInBackground()
             return nil
         } catch {
             return "Nu pot descărca playlistul. Verifică URL-ul și internetul."
@@ -276,8 +292,10 @@ final class AppState: ObservableObject {
         isCustomPlaylist = false
         playlistName = "Lista din panou"
         if let content = store.readPlaylist() {
+            currentPlaylistContent = content
             channels = M3uParser.parse(content)
         }
+        loadEpgInBackground()
         Task { await refreshFromServer(silent: true) }
     }
 
@@ -286,12 +304,161 @@ final class AppState: ObservableObject {
         guard let content = store.readCustomPlaylist() else { return }
         playback.stop()
         store.isCustomPlaylistActive = true
-        channels = M3uParser.parse(content)
+        currentPlaylistContent = content
+                channels = M3uParser.parse(content)
         playlistName = store.customPlaylistName ?? "Playlist personalizat"
         isCustomPlaylist = true
+        loadEpgInBackground()
     }
 
     var hasCustomPlaylist: Bool { store.readCustomPlaylist() != nil }
+
+    // MARK: - EPG (ghid TV XMLTV)
+
+    /**
+     * Încarcă ghidul în fundal: întâi cache-ul local, apoi descărcare
+     * dacă lipsește, e mai vechi de ~6 ore, sursa s-a schimbat sau
+     * [force]. Sursa: url-tvg din playlist, altfel ghidul public RO.
+     */
+    func loadEpgInBackground(force: Bool = false) {
+        if epgLoading && !force { return }
+        epgLoading = true
+        let playlistContent = currentPlaylistContent
+        let store = self.store
+        Task.detached(priority: .utility) { [weak self] in
+            let sources = Epg.sources(forPlaylist: playlistContent)
+            let cachedSource = store.epgSourceUrl
+            let cacheUsable = cachedSource.map(sources.contains) ?? false
+            let cacheAge = store.epgFetchedAt.map { Date().timeIntervalSince($0) }
+                ?? .infinity
+            var haveIndex = false
+            if cacheUsable, let cached = store.readEpgCache() {
+                let index = Epg.parse(cached)
+                if index.programmeCount > 0 {
+                    haveIndex = true
+                    let status = Self.epgStatusText(index, source: cachedSource,
+                                                    fetchedAt: store.epgFetchedAt)
+                    await self?.applyEpg(index, status: status)
+                }
+            }
+            let fresh = cacheUsable && cacheAge < Epg.maxAge
+            if !force && fresh && haveIndex {
+                await self?.finishEpgLoading()
+                return
+            }
+            for source in sources {
+                guard let url = URL(string: source) else { continue }
+                var request = URLRequest(url: url)
+                request.timeoutInterval = 60
+                request.setValue("AMPIPTV/1.2 (iOS)", forHTTPHeaderField: "User-Agent")
+                guard let (data, response) = try? await URLSession.shared.data(for: request),
+                      let http = response as? HTTPURLResponse,
+                      (200...299).contains(http.statusCode),
+                      data.count <= 64 * 1024 * 1024,
+                      let xml = Epg.gunzipIfNeeded(data) else { continue }
+                let index = Epg.parse(xml)
+                guard index.programmeCount > 0 else { continue }
+                store.saveEpgCache(xml, source: source)
+                let status = Self.epgStatusText(index, source: source,
+                                                fetchedAt: Date())
+                await self?.applyEpg(index, status: status)
+                await self?.finishEpgLoading()
+                return
+            }
+            if !haveIndex {
+                await self?.applyEpgStatus(
+                    "Ghidul TV nu a putut fi descărcat. Verifică internetul; " +
+                    "canalele merg în continuare.")
+            }
+            await self?.finishEpgLoading()
+        }
+    }
+
+    private func applyEpg(_ index: EpgIndex, status: String) {
+        epg = index
+        epgStatus = status
+    }
+
+    private func applyEpgStatus(_ status: String) {
+        if epg == nil { epgStatus = status }
+    }
+
+    private func finishEpgLoading() {
+        epgLoading = false
+    }
+
+    private nonisolated static func epgStatusText(
+        _ index: EpgIndex, source: String?, fetchedAt: Date?
+    ) -> String {
+        var text = "Sursa: \(source.map(Epg.sourceName) ?? "—")" +
+            " · \(index.channelCount) canale în ghid"
+        if let fetchedAt {
+            let formatter = DateFormatter()
+            formatter.dateFormat = "HH:mm"
+            text += " · actualizat \(formatter.string(from: fetchedAt))"
+        }
+        return text
+    }
+
+    func nowProgramme(for channel: Channel) -> EpgProgramme? {
+        epg?.nowProgramme(for: channel)
+    }
+
+    // MARK: - Actualizare (verificare + îndrumare AltStore)
+
+    var installedVersionName: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+    }
+
+    var installedBuild: Int {
+        Int(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") ?? 0
+    }
+
+    /**
+     * Verifică versiunea de pe GitHub. La pornire e tăcut (anunț doar
+     * dacă e ceva nou și nu a fost amânat recent); manual, din Setări,
+     * spune și dacă ești la zi. Instalarea se face prin AltStore.
+     */
+    func checkForUpdate(manual: Bool) {
+        if !manual, let snoozed = store.updateSnoozedAt,
+           Date().timeIntervalSince(snoozed) < 24 * 3600 {
+            return
+        }
+        Task {
+            var remote: UpdateChecker.RemoteVersion?
+            for urlString in UpdateChecker.versionURLs {
+                guard let url = URL(string: urlString) else { continue }
+                var request = URLRequest(url: url)
+                request.timeoutInterval = 15
+                request.cachePolicy = .reloadIgnoringLocalCacheData
+                if let (data, response) = try? await URLSession.shared.data(for: request),
+                   let http = response as? HTTPURLResponse,
+                   (200...299).contains(http.statusCode),
+                   let text = String(data: data, encoding: .utf8),
+                   let parsed = UpdateChecker.parseVersionJson(text) {
+                    remote = parsed
+                    break
+                }
+            }
+            guard let remote else {
+                if manual {
+                    errorMessage = "Nu am putut verifica actualizările. Verifică internetul."
+                }
+                return
+            }
+            if UpdateChecker.isNewer(remote, installedBuild: installedBuild) {
+                updateAvailable = remote
+            } else if manual {
+                errorMessage = "Ești la zi: AMPIPTV \(installedVersionName) " +
+                    "este cea mai nouă versiune."
+            }
+        }
+    }
+
+    func snoozeUpdate() {
+        store.updateSnoozedAt = Date()
+        updateAvailable = nil
+    }
 
     // MARK: - Privat
 
@@ -329,11 +496,13 @@ final class AppState: ObservableObject {
             store.savePlaylist(content)
             store.isApprovedCached = true
             if !isCustomPlaylist {
+                currentPlaylistContent = content
                 channels = M3uParser.parse(content)
                 playlistName = "Lista din panou"
             }
             phase = .ready
             stopPolling()
+            loadEpgInBackground()
         case .waitingPlaylist:
             phase = .waitingPlaylist
             startPolling()
