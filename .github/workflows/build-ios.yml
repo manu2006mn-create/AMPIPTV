@@ -22,25 +22,15 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Generate app icon if missing
+      - name: Decode AMPIPTV logo (base64 -> PNG)
         run: |
-          ICON="ios/AMPIPTV/Assets.xcassets/AppIcon.appiconset/icon-1024.png"
-          if [ ! -f "$ICON" ]; then
-            python3 - "$ICON" <<'PYEOF'
-          import struct, sys, zlib
-          w = h = 1024
-          raw = b"".join(b"\x00" + bytes((30, 90, 200)) * w for _ in range(h))
-          def chunk(tag, data):
-              c = struct.pack(">I", len(data)) + tag + data
-              return c + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
-          png = b"\x89PNG\r\n\x1a\n"
-          png += chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
-          png += chunk(b"IDAT", zlib.compress(raw))
-          png += chunk(b"IEND", b"")
-          open(sys.argv[1], "wb").write(png)
-          PYEOF
-          fi
-          ls -lh "$ICON"
+          set -e
+          decode() { python3 -c 'import base64,sys; open(sys.argv[2],"wb").write(base64.b64decode(open(sys.argv[1]).read()))' "$1" "$2"; }
+          mkdir -p ios/AMPIPTV/Assets.xcassets/AppIcon.appiconset ios/AMPIPTV/Assets.xcassets/LogoFull.imageset
+          decode ios/logo/icon.b64    ios/AMPIPTV/Assets.xcassets/AppIcon.appiconset/icon-1024.png
+          decode ios/logo/logo-ui.b64 ios/AMPIPTV/Assets.xcassets/LogoFull.imageset/logo-full.png
+          printf '%s' '{"images":[{"filename":"logo-full.png","idiom":"universal","scale":"1x"}],"info":{"author":"xcode","version":1}}' > ios/AMPIPTV/Assets.xcassets/LogoFull.imageset/Contents.json
+          ls -lh ios/AMPIPTV/Assets.xcassets/AppIcon.appiconset/icon-1024.png ios/AMPIPTV/Assets.xcassets/LogoFull.imageset/logo-full.png
 
       - name: Install XcodeGen
         run: brew install xcodegen
