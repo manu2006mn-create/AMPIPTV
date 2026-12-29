@@ -70,6 +70,11 @@ struct PlayerView: View {
     @ObservedObject var playback: PlaybackController
     let channel: Channel
 
+    /// Overlay-ul cu numele canalului/programului peste video: se arată la
+    /// pornire și la atingere, apoi dispare automat după ~4 secunde.
+    @State private var showOverlay = true
+    @State private var hideOverlayTask: Task<Void, Never>?
+
     var body: some View {
         ZStack {
             AppBackground()
@@ -147,7 +152,29 @@ struct PlayerView: View {
         .toolbarBackground(Theme.background, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
-        .onAppear { app.play(channel) }
+        .onAppear {
+            app.play(channel)
+            showOverlayTemporarily()
+        }
+        .onChange(of: playback.channel?.favoriteKey) { _ in
+            // Canal nou (schimbare din listă/mini-player): arată overlay-ul.
+            showOverlayTemporarily()
+        }
+        .onDisappear {
+            hideOverlayTask?.cancel()
+            hideOverlayTask = nil
+        }
+    }
+
+    /// Arată overlay-ul și programează ascunderea lui după ~4 secunde.
+    private func showOverlayTemporarily() {
+        hideOverlayTask?.cancel()
+        withAnimation(.easeInOut(duration: 0.25)) { showOverlay = true }
+        hideOverlayTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 0.3)) { showOverlay = false }
+        }
     }
 
     @ViewBuilder
@@ -191,9 +218,32 @@ struct PlayerView: View {
             }
         }
         .aspectRatio(16 / 9, contentMode: .fit)
+        .overlay(alignment: .topLeading) {
+            if showOverlay {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(channel.name)
+                        .font(.headline)
+                        .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
+                    Text("Program indisponibil")
+                        .font(.caption)
+                        .foregroundStyle(Theme.silver)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Theme.background.opacity(0.72)))
+                .padding(10)
+                .allowsHitTesting(false)
+                .transition(.opacity)
+            }
+        }
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .stroke(Theme.silverBorder, lineWidth: 1))
+        .simultaneousGesture(
+            TapGesture().onEnded { showOverlayTemporarily() })
     }
 
     private var programSection: some View {
