@@ -1,12 +1,17 @@
 package com.ampiptv.app
 
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.TextUtils
 import android.text.TextWatcher
+import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -32,38 +37,58 @@ import androidx.recyclerview.widget.RecyclerView
 import java.util.concurrent.Executors
 
 /**
- * AMPIPTV — aplicație nouă, o singură activitate, interfață de televizor:
- * activare cu e-mail și aprobare din panoul administratorului (ca înainte),
- * apoi ecran de asociere cu cod TV + QR, meniu mare (TV în direct / Filme /
- * Seriale / Favorite / Căutare / Setări), categorii, canale, player fullscreen.
- * Navigare completă din telecomandă (D-pad), focus vizibil.
+ * AMPIPTV — aplicație nouă, o singură activitate, interfață de televizor
+ * în stilul aplicațiilor IPTV moderne (structură echivalentă, branding
+ * propriu AMPIPTV): temă albastru profund cu argintiu, meniu lateral
+ * (Acasă / Catalog / Favorite / Căutare / Setări), „Cele mai vizionate”
+ * din istoricul local, grupuri de canale, liste compacte, player fullscreen.
+ *
+ * Fluxul de activare e neschimbat: e-mail → aprobare din panoul
+ * administratorului → lista pusă din panou se încarcă automat. Adăugarea
+ * manuală și codul TV/QR sunt doar opțiuni secundare, în Setări.
+ * Navigare completă din telecomandă (D-pad), focus albastru deschis cu
+ * contur argintiu, clar vizibil.
  */
 class MainActivity : AppCompatActivity() {
 
-    private enum class Screen { ACTIVATION, WAITING, PAIRING, HOME, SEARCH, SETTINGS, PLAYER }
+    private enum class Screen {
+        ACTIVATION, WAITING, PAIRING,
+        HOME, CATALOG, GROUP, FAVORITES, SEARCH, SETTINGS, PLAYER
+    }
+
+    /** Secțiunea din meniul lateral, pentru indicatorul activ și Back. */
+    private enum class Nav { HOME, CATALOG, FAVORITES, SEARCH, SETTINGS }
 
     private lateinit var store: Store
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
 
-    private var screen: Screen = Screen.PAIRING
+    private var screen: Screen = Screen.ACTIVATION
     private var channels: List<Channel> = emptyList()
     private var favorites: MutableSet<String> = mutableSetOf()
-    private var section: Section = Section.LIVE
-    private var category: String? = null
+    private var currentGroup: String? = null
+    private var groupReturnNav: Nav = Nav.CATALOG
+    private var searchQuery: String = ""
 
     private var pairingGeneration = 0
     private var player: ExoPlayer? = null
     private var playerList: List<Channel> = emptyList()
     private var playerIndex: Int = 0
     private var playerTitle: TextView? = null
+    private var playerReturn: Screen = Screen.HOME
 
-    // ---------- culori / dimensiuni ----------
-    private val bg = Color.parseColor("#0B1220")
-    private val panel = Color.parseColor("#111B30")
-    private val accent = Color.parseColor("#2E7CF6")
-    private val textMain = Color.WHITE
-    private val textDim = Color.parseColor("#B9C6DE")
+    /** Canalul focalizat într-o listă, pentru tasta galbenă / F în afara playerului. */
+    private var focusedChannel: Channel? = null
+    private var focusedStar: TextView? = null
+
+    // ---------- culori: albastru profund + argintiu ----------
+    private val bg = Color.parseColor("#071426")          // fundal albastru profund
+    private val panel = Color.parseColor("#0C1E38")       // meniu lateral / panouri
+    private val accent = Color.parseColor("#4FA3FF")      // albastru deschis
+    private val silver = Color.parseColor("#C9D6E8")      // argintiu
+    private val textMain = Color.parseColor("#F4F8FF")
+    private val textDim = Color.parseColor("#A9BCD4")     // text secundar argintiu
+    private val starDim = Color.parseColor("#6E87A6")
 
     /**
      * Scală de interfață pentru televizor: pe un ecran 1080p rândurile trebuie
@@ -91,7 +116,7 @@ class MainActivity : AppCompatActivity() {
         when {
             email.isNullOrBlank() -> showActivation()
             store.isApprovedCached() && channels.isNotEmpty() -> {
-                showHome(Section.LIVE)
+                showHome()
                 syncPlaylistInBackground()
             }
             else -> showWaiting(email, registerFirst = false)
@@ -106,29 +131,80 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ---------- ajutoare UI ----------
-    private fun label(text: String, sizeSp: Float, color: Int = textMain, bold: Boolean = false): TextView =
-        TextView(this).apply {
-            this.text = text
-            textSize = sp(sizeSp)
-            setTextColor(color)
-            if (bold) setTypeface(typeface, Typeface.BOLD)
+    private fun label(
+        text: String,
+        sizeSp: Float,
+        color: Int = textMain,
+        bold: Boolean = false,
+        maxLines: Int = 0
+    ): TextView = TextView(this).apply {
+        this.text = text
+        textSize = sp(sizeSp)
+        setTextColor(color)
+        if (bold) setTypeface(typeface, Typeface.BOLD)
+        if (maxLines > 0) {
+            this.maxLines = maxLines
+            ellipsize = TextUtils.TruncateAt.END
         }
+    }
 
-    private fun bigButton(text: String, onClick: () -> Unit): Button =
+    /** Logo AMPIPTV: marcaj cu triunghi de redare + „AMP” argintiu, „IPTV” albastru deschis. */
+    private fun logoView(textSp: Float = 26f): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val markSize = dp((textSp * 1.35f).toInt())
+        row.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_logo)
+            layoutParams = LinearLayout.LayoutParams(markSize, markSize)
+                .apply { marginEnd = dp(10) }
+        })
+        val name = SpannableString("AMPIPTV").apply {
+            setSpan(ForegroundColorSpan(silver), 0, 3, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            setSpan(ForegroundColorSpan(accent), 3, 7, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        row.addView(TextView(this).apply {
+            text = name
+            textSize = sp(textSp)
+            setTypeface(typeface, Typeface.BOLD)
+            letterSpacing = 0.04f
+        })
+        return row
+    }
+
+    private fun bigButton(text: String, iconRes: Int? = null, onClick: () -> Unit): Button =
         Button(this).apply {
             this.text = text
-            textSize = sp(17f)
+            textSize = sp(16f)
             setTextColor(textMain)
             isAllCaps = false
             gravity = Gravity.CENTER_VERTICAL or Gravity.START
-            setPadding(dp(16), dp(9), dp(16), dp(9))
+            setPadding(dp(14), dp(8), dp(14), dp(8))
             minHeight = 0
             minimumHeight = 0
             setBackgroundResource(R.drawable.focusable_bg)
             isFocusable = true
             isFocusableInTouchMode = false
+            if (iconRes != null) {
+                setCompoundDrawablesWithIntrinsicBounds(iconRes, 0, 0, 0)
+                compoundDrawablePadding = dp(10)
+            }
             setOnClickListener { onClick() }
         }
+
+    private fun searchInput(hintText: String): EditText = EditText(this).apply {
+        hint = hintText
+        textSize = sp(16f)
+        setSingleLine(true)
+        setTextColor(textMain)
+        setHintTextColor(textDim)
+        setBackgroundResource(R.drawable.input_bg)
+        setPadding(dp(14), dp(9), dp(14), dp(9))
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+    }
 
     private fun rootLayout(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
@@ -138,13 +214,110 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
+    private fun contentColumn(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(22), dp(18), dp(22), dp(14))
+        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+    }
+
+    private fun screenTitle(title: String, subtitle: String): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(label(title, 27f, textMain, bold = true))
+            addView(label(subtitle, 14f, textDim).apply {
+                setPadding(0, dp(2), 0, dp(12))
+            })
+        }
+
+    private fun verticalList(): RecyclerView = RecyclerView(this).apply {
+        layoutManager = LinearLayoutManager(this@MainActivity)
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+        )
+        setHasFixedSize(false)
+    }
+
+    private fun spinner(sizeDp: Int = 44): ProgressBar = ProgressBar(this).apply {
+        indeterminateTintList = ColorStateList.valueOf(accent)
+        layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+    }
+
     private fun toast(msg: String) =
         Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
 
-    // ---------- activare cu e-mail + aprobare din panou ----------
+    /** Focalizează un element dintr-o listă (după revenirea din player etc.). */
+    private fun focusListItem(list: RecyclerView, position: Int) {
+        if (position < 0) return
+        list.scrollToPosition(position)
+        list.post {
+            val holder = list.findViewHolderForAdapterPosition(position)
+            if (holder != null) {
+                holder.itemView.requestFocus()
+            } else {
+                list.post {
+                    list.findViewHolderForAdapterPosition(position)
+                        ?.itemView?.requestFocus()
+                }
+            }
+        }
+    }
+
+    // ---------- date derivate ----------
+    /** Grupurile în ordinea din playlist, cu numărul de elemente. */
+    private fun groups(): List<Pair<String, Int>> =
+        channels.groupBy { it.group }.map { (name, items) -> name to items.size }
+
+    private fun groupChannels(group: String): List<Channel> =
+        channels.filter { it.group == group }
+
+    /** Top canale din istoricul local, după număr de redări, apoi recență. */
+    private fun mostWatched(limit: Int = 12): List<Pair<Channel, PlayStat>> {
+        val history = store.playHistory()
+        if (history.isEmpty()) return emptyList()
+        return channels
+            .distinctBy { it.favoriteKey }
+            .mapNotNull { ch -> history[ch.favoriteKey]?.let { ch to it } }
+            .sortedWith(
+                compareByDescending<Pair<Channel, PlayStat>> { it.second.count }
+                    .thenByDescending { it.second.lastPlayedAt }
+            )
+            .take(limit)
+    }
+
+    /** Fără istoric: recomandări din listă (întâi canalele live). */
+    private fun recommendations(limit: Int = 12): List<Channel> {
+        val live = channels.filter { it.section == Section.LIVE }
+        val source = if (live.isNotEmpty()) live else channels
+        return source.distinctBy { it.favoriteKey }.take(limit)
+    }
+
+    private fun starText(channel: Channel): String =
+        if (channel.favoriteKey in favorites) "★" else "☆"
+
+    private fun starColor(channel: Channel): Int =
+        if (channel.favoriteKey in favorites) accent else starDim
+
+    /** Adaugă/scoate de la favorite; întoarce starea nouă. */
+    private fun toggleFavorite(channel: Channel, announce: Boolean = true): Boolean {
+        val nowFavorite = channel.favoriteKey !in favorites
+        store.setFavorite(channel.favoriteKey, nowFavorite)
+        favorites = store.favorites()
+        if (announce) {
+            toast(
+                if (nowFavorite) "Adăugat la favorite: ${channel.name}"
+                else "Scos de la favorite: ${channel.name}"
+            )
+        }
+        return nowFavorite
+    }
+
+    // ---------- activare cu e-mail + aprobare din panou (neschimbat) ----------
     private fun showActivation() {
         screen = Screen.ACTIVATION
         pairingGeneration++
+        focusedChannel = null
 
         val root = rootLayout()
         val content = LinearLayout(this).apply {
@@ -155,7 +328,7 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
             )
         }
-        content.addView(label("AMPIPTV", 44f, textMain, bold = true))
+        content.addView(logoView(44f))
         content.addView(label("Activare", 28f, textMain, bold = true).apply {
             setPadding(0, dp(28), 0, dp(8))
         })
@@ -173,7 +346,7 @@ class MainActivity : AppCompatActivity() {
             setSingleLine(true)
             setTextColor(textMain)
             setHintTextColor(textDim)
-            setBackgroundResource(R.drawable.focusable_bg)
+            setBackgroundResource(R.drawable.input_bg)
             setPadding(dp(20), dp(16), dp(20), dp(16))
             store.ownerEmail()?.let { setText(it) }
             layoutParams = LinearLayout.LayoutParams(dp(560), ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -202,6 +375,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showWaiting(email: String, registerFirst: Boolean) {
         screen = Screen.WAITING
+        focusedChannel = null
         val generation = ++pairingGeneration
 
         val root = rootLayout()
@@ -213,7 +387,7 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
             )
         }
-        content.addView(label("AMPIPTV", 44f, textMain, bold = true))
+        content.addView(logoView(44f))
         val title = label("În așteptarea aprobării", 30f, textMain, bold = true).apply {
             setPadding(0, dp(32), 0, dp(10))
         }
@@ -224,11 +398,8 @@ class MainActivity : AppCompatActivity() {
             19f, textDim
         ).apply { gravity = Gravity.CENTER }
         content.addView(status)
-        val spinner = ProgressBar(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply {
-                topMargin = dp(28)
-                gravity = Gravity.CENTER_HORIZONTAL
-            }
+        val spinner = spinner(44).apply {
+            (layoutParams as LinearLayout.LayoutParams).topMargin = dp(28)
         }
         content.addView(spinner)
         content.addView(label("Device ID: ${store.deviceId()}", 16f, textDim).apply {
@@ -245,7 +416,7 @@ class MainActivity : AppCompatActivity() {
         if (store.isApprovedCached() && channels.isNotEmpty()) {
             val enterBtn = bigButton("Intră la canale") {
                 pairingGeneration++
-                showHome(Section.LIVE)
+                showHome()
             }
             content.addView(enterBtn, LinearLayout.LayoutParams(
                 dp(480), ViewGroup.LayoutParams.WRAP_CONTENT
@@ -363,7 +534,7 @@ class MainActivity : AppCompatActivity() {
                         channels = parsed
                         favorites = store.favorites()
                         toast("Listă încărcată: ${parsed.size} canale")
-                        showHome(Section.LIVE)
+                        showHome()
                     }
                     true
                 }
@@ -420,7 +591,8 @@ class MainActivity : AppCompatActivity() {
                         store.savePlaylist(result.content, null)
                         main.post {
                             channels = parsed
-                            if (screen == Screen.HOME) showHome(section)
+                            if (screen == Screen.HOME) showHome()
+                            else if (screen == Screen.CATALOG) showCatalog()
                         }
                     }
                 }
@@ -431,6 +603,7 @@ class MainActivity : AppCompatActivity() {
     // ---------- ecran asociere (opțiune secundară, din Setări) ----------
     private fun showPairing() {
         screen = Screen.PAIRING
+        focusedChannel = null
         val generation = ++pairingGeneration
 
         val root = rootLayout()
@@ -441,7 +614,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(48), dp(36), dp(48), dp(36))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
         }
-        left.addView(label("AMPIPTV", 40f, textMain, bold = true))
+        left.addView(logoView(40f))
         left.addView(label("Codul tău TV", 20f, textDim).apply {
             setPadding(0, dp(18), 0, dp(4))
         })
@@ -463,11 +636,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dp(16), 0, dp(8))
         }
         left.addView(status)
-        val spinner = ProgressBar(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-            }
-        }
+        val spinner = spinner(40)
         left.addView(spinner)
 
         val right = LinearLayout(this).apply {
@@ -496,7 +665,7 @@ class MainActivity : AppCompatActivity() {
         if (channels.isNotEmpty()) {
             val backBtn = bigButton("Înapoi la canale") {
                 pairingGeneration++
-                showHome(section)
+                showHome()
             }
             right.addView(backBtn, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -636,7 +805,7 @@ class MainActivity : AppCompatActivity() {
                 channels = parsed
                 favorites = store.favorites()
                 toast("Listă încărcată: ${parsed.size} canale")
-                showHome(Section.LIVE)
+                showHome()
             }
         } catch (_: Exception) {
             main.post {
@@ -645,199 +814,394 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ---------- ecran principal ----------
-    private fun sidebar(active: String): LinearLayout {
+    // ---------- meniu lateral ----------
+    private fun sidebar(active: Nav, focusActive: Boolean = true): LinearLayout {
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(panel)
-            setPadding(dp(14), dp(20), dp(14), dp(14))
-            layoutParams = LinearLayout.LayoutParams(dp(230), ViewGroup.LayoutParams.MATCH_PARENT)
+            setPadding(dp(12), dp(18), dp(12), dp(14))
+            // Meniu îngust: lasă loc listelor compacte.
+            layoutParams = LinearLayout.LayoutParams(dp(196), ViewGroup.LayoutParams.MATCH_PARENT)
         }
-        bar.addView(label("AMPIPTV", 24f, textMain, bold = true).apply {
-            setPadding(dp(6), 0, 0, dp(16))
+        bar.addView(logoView(21f).apply {
+            setPadding(dp(6), 0, 0, dp(20))
         })
         val items = listOf(
-            "live" to "TV în direct",
-            "movies" to "Filme",
-            "series" to "Seriale",
-            "favorites" to "Favorite",
-            "search" to "Căutare",
-            "settings" to "Setări"
+            Triple(Nav.HOME, "Acasă", R.drawable.ic_home),
+            Triple(Nav.CATALOG, "Catalog", R.drawable.ic_catalog),
+            Triple(Nav.FAVORITES, "Favorite", R.drawable.ic_favorite),
+            Triple(Nav.SEARCH, "Căutare", R.drawable.ic_search),
+            Triple(Nav.SETTINGS, "Setări", R.drawable.ic_settings)
         )
-        for ((key, title) in items) {
-            val btn = bigButton(if (key == active) "▶  $title" else title) {
-                when (key) {
-                    "live" -> showHome(Section.LIVE)
-                    "movies" -> showHome(Section.MOVIES)
-                    "series" -> showHome(Section.SERIES)
-                    "favorites" -> showFavorites()
-                    "search" -> showSearch()
-                    "settings" -> showSettings()
+        for ((nav, title, icon) in items) {
+            val isActive = nav == active
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(6) }
+            }
+            // Bară de accent argintiu-albastru pentru secțiunea curentă.
+            row.addView(View(this).apply {
+                setBackgroundColor(if (isActive) accent else Color.TRANSPARENT)
+                layoutParams = LinearLayout.LayoutParams(dp(4), dp(34))
+                    .apply { marginEnd = dp(8) }
+            })
+            val btn = bigButton(title, icon) {
+                when (nav) {
+                    Nav.HOME -> showHome()
+                    Nav.CATALOG -> showCatalog()
+                    Nav.FAVORITES -> showFavorites()
+                    Nav.SEARCH -> showSearch()
+                    Nav.SETTINGS -> showSettings()
                 }
             }
-            bar.addView(btn, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(6) })
-            if (key == active) btn.post { btn.requestFocus() }
+            if (isActive) btn.setTextColor(Color.WHITE)
+            row.addView(btn, LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+            ))
+            bar.addView(row)
+            if (isActive && focusActive) btn.post { btn.requestFocus() }
         }
+        // Separare vizuală față de conținut: linie argintiu-albastru.
         return bar
     }
 
-    private fun sectionTitle(s: Section): String = when (s) {
-        Section.LIVE -> "TV în direct"
-        Section.MOVIES -> "Filme"
-        Section.SERIES -> "Seriale"
+    private fun divider(): View = View(this).apply {
+        setBackgroundColor(Color.parseColor("#1E3A5F"))
+        layoutParams = LinearLayout.LayoutParams(dp(1), ViewGroup.LayoutParams.MATCH_PARENT)
     }
 
-    private fun showHome(target: Section) {
+    private fun emptyState(
+        symbol: String,
+        title: String,
+        message: String,
+        buttonText: String? = null,
+        onButton: (() -> Unit)? = null
+    ): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER
+        setPadding(dp(40), dp(30), dp(40), dp(30))
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+        )
+        addView(label(symbol, 54f, accent).apply { gravity = Gravity.CENTER })
+        addView(label(title, 23f, textMain, bold = true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(12), 0, dp(6))
+        })
+        addView(label(message, 16f, textDim).apply { gravity = Gravity.CENTER })
+        if (buttonText != null && onButton != null) {
+            addView(bigButton(buttonText, onClick = onButton), LinearLayout.LayoutParams(
+                dp(360), ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(22); gravity = Gravity.CENTER_HORIZONTAL })
+        }
+    }
+
+    // ---------- Acasă ----------
+    private fun showHome() {
         screen = Screen.HOME
-        section = target
-        val inSection = channels.filter { it.section == target }
-        val categories = inSection.map { it.group }.distinct()
-        if (category == null || category !in categories) {
-            category = categories.firstOrNull()
-        }
-
+        focusedChannel = null
         val root = rootLayout()
-        root.addView(sidebar(when (target) {
-            Section.LIVE -> "live"; Section.MOVIES -> "movies"; Section.SERIES -> "series"
-        }))
+        root.addView(sidebar(Nav.HOME))
+        root.addView(divider())
 
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(18), dp(20), dp(14))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
-        }
-        content.addView(label(sectionTitle(target), 26f, textMain, bold = true))
-        content.addView(label(
-            if (inSection.isEmpty()) "Nimic aici în lista ta, deocamdată."
-            else "${inSection.size} titluri · ${categories.size} categorii",
-            14f, textDim
-        ).apply { setPadding(0, dp(2), 0, dp(10)) })
-
-        val panes = LinearLayout(this).apply {
+        val content = contentColumn()
+        val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
-            )
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(logoView(28f))
+        header.addView(label(
+            "  ·  ${channels.size} canale · ${groups().size} grupuri",
+            15f, textDim
+        ))
+        content.addView(header)
+
+        if (channels.isEmpty()) {
+            content.addView(emptyState(
+                "▦",
+                "Nicio listă încărcată încă",
+                "După aprobare, lista pusă de administrator apare automat aici.\n" +
+                    "Poți reîmprospăta lista din Setări.",
+                "Mergi la Setări"
+            ) { showSettings() })
+            root.addView(content)
+            setContentView(root)
+            return
         }
 
-        val channelList = RecyclerView(this).apply {
-            layoutManager = LinearLayoutManager(this@MainActivity)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+        // „Cele mai vizionate” din istoric; fără istoric, recomandări din listă.
+        val watched = mostWatched()
+        val cards: List<Pair<Channel, String>> = if (watched.isNotEmpty()) {
+            watched.map { (ch, stat) ->
+                ch to if (stat.count == 1) "▶ Vizualizat o dată"
+                      else "▶ Vizualizat de ${stat.count} ori"
+            }
+        } else {
+            recommendations().map { it to it.group }
         }
-        fun showCategory(cat: String?) {
-            category = cat
-            val visible = if (cat == null) inSection else inSection.filter { it.group == cat }
-            channelList.adapter = ChannelAdapter(visible) { list, index -> play(list, index) }
-        }
-
-        val categoryList = RecyclerView(this).apply {
-            layoutManager = LinearLayoutManager(this@MainActivity)
-            layoutParams = LinearLayout.LayoutParams(dp(260), ViewGroup.LayoutParams.MATCH_PARENT)
-                .apply { marginEnd = dp(14) }
-            adapter = CategoryAdapter(categories, category) { cat -> showCategory(cat) }
-        }
-        panes.addView(categoryList)
-        panes.addView(channelList)
-        content.addView(panes)
-        root.addView(content)
-        setContentView(root)
-        showCategory(category)
-    }
-
-    private fun showFavorites() {
-        screen = Screen.HOME
-        val favs = channels.filter { it.favoriteKey in favorites }
-        val root = rootLayout()
-        root.addView(sidebar("favorites"))
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(18), dp(20), dp(14))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
-        }
-        content.addView(label("Favorite", 26f, textMain, bold = true))
         content.addView(label(
-            if (favs.isEmpty()) "Nu ai favorite încă. În player, apasă tasta galbenă sau F."
-            else "${favs.size} favorite",
-            14f, textDim
-        ).apply { setPadding(0, dp(2), 0, dp(10)) })
-        val list = RecyclerView(this).apply {
-            layoutManager = LinearLayoutManager(this@MainActivity)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+            if (watched.isNotEmpty()) "Cele mai vizionate" else "Recomandate pentru tine",
+            21f, textMain, bold = true
+        ).apply { setPadding(0, dp(16), 0, dp(10)) })
+
+        val cardList = RecyclerView(this).apply {
+            layoutManager = LinearLayoutManager(
+                this@MainActivity, RecyclerView.HORIZONTAL, false
             )
-            adapter = ChannelAdapter(favs) { l, i -> play(l, i) }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(168)
+            )
+            clipToPadding = false
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            adapter = CardAdapter(cards) { list, index ->
+                play(list, index, Screen.HOME)
+            }
         }
-        content.addView(list)
+        content.addView(cardList)
+
+        content.addView(label("Grupuri de canale", 21f, textMain, bold = true).apply {
+            setPadding(0, dp(14), 0, dp(10))
+        })
+        val groupList = verticalList().apply {
+            adapter = GroupAdapter(groups()) { group ->
+                showGroup(group, Nav.HOME)
+            }
+        }
+        content.addView(groupList)
+
         root.addView(content)
         setContentView(root)
     }
 
-    private fun showSearch() {
-        screen = Screen.SEARCH
+    // ---------- Catalog ----------
+    private fun showCatalog() {
+        screen = Screen.CATALOG
+        focusedChannel = null
         val root = rootLayout()
-        root.addView(sidebar("search"))
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(18), dp(20), dp(14))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
-        }
-        content.addView(label("Căutare", 26f, textMain, bold = true))
-        val input = EditText(this).apply {
-            hint = "Scrie numele canalului sau filmului…"
-            textSize = sp(18f)
-            setTextColor(textMain)
-            setHintTextColor(textDim)
-            setBackgroundResource(R.drawable.row_bg)
-            setPadding(dp(14), dp(9), dp(14), dp(9))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(10); bottomMargin = dp(10) }
-        }
+        root.addView(sidebar(Nav.CATALOG))
+        root.addView(divider())
+
+        val content = contentColumn()
+        val allGroups = groups()
+        content.addView(screenTitle(
+            "Catalog",
+            "${allGroups.size} grupuri · ${channels.size} canale"
+        ))
+
+        val input = searchInput("Caută un grup…")
         content.addView(input)
-        val results = RecyclerView(this).apply {
-            layoutManager = LinearLayoutManager(this@MainActivity)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
-            )
+
+        val groupList = verticalList().apply {
+            (layoutParams as LinearLayout.LayoutParams).topMargin = dp(12)
         }
-        content.addView(results)
+        fun refresh(query: String) {
+            val q = query.trim().lowercase()
+            val visible = if (q.isEmpty()) allGroups
+                else allGroups.filter { it.first.lowercase().contains(q) }
+            groupList.adapter = GroupAdapter(visible) { group ->
+                showGroup(group, Nav.CATALOG)
+            }
+        }
+        refresh("")
+        content.addView(groupList)
+
         input.addTextChangedListener(object : TextWatcher {
             override fun afterTextChanged(s: Editable?) {
-                val q = s?.toString()?.trim()?.lowercase().orEmpty()
-                val found = if (q.length < 2) emptyList()
-                else channels.filter { it.name.lowercase().contains(q) }.take(300)
-                results.adapter = ChannelAdapter(found) { l, i -> play(l, i) }
+                refresh(s?.toString().orEmpty())
             }
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
         })
+
+        root.addView(content)
+        setContentView(root)
+    }
+
+    // ---------- lista de canale dintr-un grup ----------
+    private fun showGroup(group: String, returnNav: Nav, focusKey: String? = null) {
+        screen = Screen.GROUP
+        focusedChannel = null
+        currentGroup = group
+        groupReturnNav = returnNav
+        val items = groupChannels(group)
+
+        val root = rootLayout()
+        root.addView(sidebar(returnNav, focusActive = false))
+        root.addView(divider())
+
+        val content = contentColumn()
+        content.addView(screenTitle(group, "${items.size} canale"))
+        if (items.isEmpty()) {
+            content.addView(emptyState(
+                "▦", "Grup gol",
+                "Acest grup nu conține canale în lista ta."
+            ))
+        } else {
+            val list = verticalList().apply {
+                adapter = ChannelAdapter(items, subtitleOf = { "Program indisponibil" }) { l, i ->
+                    play(l, i, Screen.GROUP)
+                }
+            }
+            content.addView(list)
+            root.addView(content)
+            setContentView(root)
+            val focusIndex = if (focusKey != null) {
+                items.indexOfFirst { it.favoriteKey == focusKey }
+            } else 0
+            focusListItem(list, if (focusIndex >= 0) focusIndex else 0)
+            return
+        }
+        root.addView(content)
+        setContentView(root)
+    }
+
+    // ---------- Favorite ----------
+    private fun showFavorites(focusKey: String? = null) {
+        screen = Screen.FAVORITES
+        focusedChannel = null
+        val favs = channels.filter { it.favoriteKey in favorites }
+        val root = rootLayout()
+        root.addView(sidebar(Nav.FAVORITES, focusActive = focusKey == null))
+        root.addView(divider())
+
+        val content = contentColumn()
+        content.addView(screenTitle(
+            "Favorite",
+            if (favs.isEmpty()) "Canalele tale preferate, într-un singur loc"
+            else "${favs.size} canale favorite"
+        ))
+        if (favs.isEmpty()) {
+            content.addView(emptyState(
+                "☆",
+                "Nu ai favorite încă",
+                "În player apasă tasta galbenă sau F ca să adaugi canalul curent,\n" +
+                    "sau ține apăsat OK pe un canal din listă.",
+                "Mergi la Catalog"
+            ) { showCatalog() })
+            root.addView(content)
+            setContentView(root)
+            return
+        }
+        val list = verticalList().apply {
+            adapter = ChannelAdapter(favs, subtitleOf = { it.group }) { l, i ->
+                play(l, i, Screen.FAVORITES)
+            }
+        }
+        content.addView(list)
+        root.addView(content)
+        setContentView(root)
+        if (focusKey != null) {
+            val index = favs.indexOfFirst { it.favoriteKey == focusKey }
+            if (index >= 0) focusListItem(list, index)
+        }
+    }
+
+    // ---------- Căutare canale + grupuri ----------
+    private fun showSearch() {
+        screen = Screen.SEARCH
+        focusedChannel = null
+        val root = rootLayout()
+        root.addView(sidebar(Nav.SEARCH, focusActive = false))
+        root.addView(divider())
+
+        val content = contentColumn()
+        content.addView(screenTitle("Căutare", "Caută canale și grupuri după nume"))
+
+        val input = searchInput("Scrie numele canalului sau grupului…")
+        if (searchQuery.isNotEmpty()) {
+            input.setText(searchQuery)
+            input.setSelection(searchQuery.length)
+        }
+        content.addView(input)
+
+        val hint = label(
+            "Scrie cel puțin 2 litere. Rezultatele apar automat, grupurile primele.",
+            15f, textDim
+        ).apply { setPadding(0, dp(14), 0, 0) }
+        content.addView(hint)
+
+        val results = verticalList().apply {
+            (layoutParams as LinearLayout.LayoutParams).topMargin = dp(12)
+        }
+        content.addView(results)
+
+        fun refresh(query: String) {
+            searchQuery = query
+            val q = query.trim().lowercase()
+            if (q.length < 2) {
+                hint.visibility = View.VISIBLE
+                hint.text = "Scrie cel puțin 2 litere. Rezultatele apar automat, grupurile primele."
+                results.adapter = SearchAdapter(emptyList()) { _, _ -> }
+                return
+            }
+            val foundGroups = groups().filter { it.first.lowercase().contains(q) }.take(30)
+            val foundChannels = channels
+                .filter { it.name.lowercase().contains(q) }
+                .take(300)
+            if (foundGroups.isEmpty() && foundChannels.isEmpty()) {
+                hint.visibility = View.VISIBLE
+                hint.text = "Niciun rezultat pentru „${query.trim()}”."
+                results.adapter = SearchAdapter(emptyList()) { _, _ -> }
+                return
+            }
+            hint.visibility = View.GONE
+            val items = mutableListOf<SearchItem>()
+            if (foundGroups.isNotEmpty()) {
+                items += SearchItem.Header("Grupuri")
+                foundGroups.forEach { (name, count) -> items += SearchItem.Group(name, count) }
+            }
+            if (foundChannels.isNotEmpty()) {
+                items += SearchItem.Header("Canale")
+                foundChannels.forEachIndexed { index, ch ->
+                    items += SearchItem.ChannelItem(ch, index)
+                }
+            }
+            results.adapter = SearchAdapter(items) { list, index ->
+                play(list, index, Screen.SEARCH)
+            }.apply { channelResults = foundChannels }
+        }
+
+        input.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(s: Editable?) {
+                refresh(s?.toString().orEmpty())
+            }
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
+        })
+        refresh(searchQuery)
+
         root.addView(content)
         setContentView(root)
         input.requestFocus()
     }
 
+    // ---------- Setări ----------
     private fun showSettings() {
         screen = Screen.SETTINGS
+        focusedChannel = null
         val root = rootLayout()
-        root.addView(sidebar("settings"))
+        root.addView(sidebar(Nav.SETTINGS))
+        root.addView(divider())
+
         val scroll = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
         }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(18), dp(36), dp(20))
+            setPadding(dp(22), dp(18), dp(36), dp(20))
         }
-        content.addView(label("Setări", 26f, textMain, bold = true))
+        content.addView(label("Setări", 27f, textMain, bold = true))
         content.addView(label(
-            "${channels.size} canale încărcate · AMPIPTV 1.0.0\n" +
+            "${channels.size} canale încărcate · AMPIPTV 1.1.0\n" +
                 "Cont: ${store.ownerEmail() ?: "—"}\nDevice ID: ${store.deviceId()}",
             16f, textDim
         ).apply { setPadding(0, dp(4), 0, dp(22)) })
 
         fun settingButton(text: String, action: () -> Unit) {
-            val btn = bigButton(text, action)
+            val btn = bigButton(text, onClick = action)
             content.addView(btn, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(5) })
@@ -870,6 +1234,19 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+        settingButton("Șterge istoricul „Cele mai vizionate”") {
+            store.clearHistory()
+            toast("Istoricul de redare a fost șters.")
+        }
+
+        content.addView(label("Opțiuni secundare", 18f, silver, bold = true).apply {
+            setPadding(0, dp(20), 0, dp(4))
+        })
+        content.addView(label(
+            "Lista principală vine din panoul administratorului, după aprobare. " +
+                "Opțiunile de mai jos sunt doar pentru lista ta proprie.",
+            14f, textDim
+        ).apply { setPadding(0, 0, 0, dp(12)) })
         settingButton("Schimbă lista (link M3U manual)") { showManualDialog() }
         settingButton("Cod TV (adaugă lista de pe telefon)") { showPairing() }
         settingButton("Șterge lista locală") {
@@ -879,7 +1256,7 @@ class MainActivity : AppCompatActivity() {
                 .setPositiveButton("Șterge") { _, _ ->
                     store.clearPlaylist()
                     channels = emptyList()
-                    category = null
+                    currentGroup = null
                     val email = store.ownerEmail()
                     if (email.isNullOrBlank()) showActivation()
                     else showWaiting(email, registerFirst = false)
@@ -889,7 +1266,8 @@ class MainActivity : AppCompatActivity() {
         }
         content.addView(label(
             "În player: Sus/Jos schimbă canalul, OK arată comenzile, " +
-                "Back te întoarce la listă, tasta galbenă sau F pune la favorite.",
+                "Back te întoarce la listă, tasta galbenă sau F pune la favorite. " +
+                "În liste, ține apăsat OK pe un canal pentru favorite.",
             15f, textDim
         ).apply { setPadding(0, dp(18), 0, 0) })
 
@@ -898,12 +1276,14 @@ class MainActivity : AppCompatActivity() {
         setContentView(root)
     }
 
-    // ---------- player ----------
-    private fun play(list: List<Channel>, index: Int) {
+    // ---------- player (ExoPlayer, neschimbat ca funcționalitate) ----------
+    private fun play(list: List<Channel>, index: Int, returnTo: Screen) {
         if (list.isEmpty()) return
         screen = Screen.PLAYER
+        playerReturn = returnTo
         playerList = list
         playerIndex = index
+        focusedChannel = null
         releasePlayer()
 
         val frame = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
@@ -915,16 +1295,22 @@ class MainActivity : AppCompatActivity() {
             controllerShowTimeoutMs = 3_000
         }
         frame.addView(playerView)
-        val title = label("", 24f, textMain, bold = true).apply {
-            setBackgroundColor(Color.argb(140, 0, 0, 0))
+
+        // Titlu canal + program (fără EPG inventat).
+        val overlay = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.argb(165, 7, 20, 38))
             setPadding(dp(24), dp(14), dp(24), dp(14))
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP or Gravity.START
             )
         }
+        val title = label("", 24f, textMain, bold = true)
         playerTitle = title
-        frame.addView(title)
+        overlay.addView(title)
+        overlay.addView(label("Program indisponibil", 15f, silver))
+        frame.addView(overlay)
         setContentView(frame)
 
         player = ExoPlayer.Builder(this).build().also { exo ->
@@ -939,6 +1325,8 @@ class MainActivity : AppCompatActivity() {
         if (playerList.isEmpty()) return
         playerIndex = ((index % playerList.size) + playerList.size) % playerList.size
         val channel = playerList[playerIndex]
+        // Istoric local pentru „Cele mai vizionate” de pe Acasă.
+        store.recordPlay(channel.favoriteKey)
         val star = if (channel.favoriteKey in favorites) "  ★" else ""
         playerTitle?.text = "${playerIndex + 1}. ${channel.name}$star"
 
@@ -963,33 +1351,56 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun exitPlayer() {
+        val lastKey = playerList.getOrNull(playerIndex)?.favoriteKey
         releasePlayer()
-        showHome(section)
+        when (playerReturn) {
+            Screen.GROUP -> {
+                val group = currentGroup
+                if (group != null) showGroup(group, groupReturnNav, focusKey = lastKey)
+                else showHome()
+            }
+            Screen.FAVORITES -> showFavorites(focusKey = lastKey)
+            Screen.SEARCH -> showSearch()
+            else -> showHome()
+        }
     }
 
     private fun toggleFavoriteCurrent() {
         val channel = playerList.getOrNull(playerIndex) ?: return
-        val nowFavorite = channel.favoriteKey !in favorites
-        store.setFavorite(channel.favoriteKey, nowFavorite)
-        favorites = store.favorites()
-        toast(if (nowFavorite) "Adăugat la favorite: ${channel.name}"
-              else "Scos de la favorite: ${channel.name}")
+        val nowFavorite = toggleFavorite(channel)
         val star = if (nowFavorite) "  ★" else ""
         playerTitle?.text = "${playerIndex + 1}. ${channel.name}$star"
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (screen == Screen.PLAYER && event.action == KeyEvent.ACTION_DOWN) {
-            when (event.keyCode) {
-                KeyEvent.KEYCODE_BACK -> { exitPlayer(); return true }
-                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
-                    startChannel(playerIndex - 1); return true
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            val isFavoriteKey = event.keyCode == KeyEvent.KEYCODE_PROG_YELLOW ||
+                event.keyCode == KeyEvent.KEYCODE_F ||
+                event.keyCode == KeyEvent.KEYCODE_BOOKMARK
+            if (screen == Screen.PLAYER) {
+                when (event.keyCode) {
+                    KeyEvent.KEYCODE_BACK -> { exitPlayer(); return true }
+                    KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
+                        startChannel(playerIndex - 1); return true
+                    }
+                    KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
+                        startChannel(playerIndex + 1); return true
+                    }
+                    else -> if (isFavoriteKey) {
+                        toggleFavoriteCurrent(); return true
+                    }
                 }
-                KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
-                    startChannel(playerIndex + 1); return true
+            } else if (isFavoriteKey && currentFocus !is EditText) {
+                // Tasta galbenă / F funcționează și în liste, pe canalul focalizat.
+                val channel = focusedChannel
+                if (channel != null) {
+                    toggleFavorite(channel)
+                    focusedStar?.apply {
+                        text = starText(channel)
+                        setTextColor(starColor(channel))
+                    }
+                    return true
                 }
-                KeyEvent.KEYCODE_PROG_YELLOW, KeyEvent.KEYCODE_F,
-                KeyEvent.KEYCODE_BOOKMARK -> { toggleFavoriteCurrent(); return true }
             }
         }
         return super.dispatchKeyEvent(event)
@@ -999,104 +1410,336 @@ class MainActivity : AppCompatActivity() {
     override fun onBackPressed() {
         when (screen) {
             Screen.PLAYER -> exitPlayer()
-            Screen.SEARCH, Screen.SETTINGS -> showHome(section)
-            Screen.ACTIVATION, Screen.WAITING -> super.onBackPressed()
+            Screen.GROUP -> when (groupReturnNav) {
+                Nav.HOME -> showHome()
+                Nav.CATALOG -> showCatalog()
+                Nav.SEARCH -> showSearch()
+                Nav.FAVORITES -> showFavorites()
+                Nav.SETTINGS -> showSettings()
+            }
+            Screen.CATALOG, Screen.FAVORITES, Screen.SEARCH, Screen.SETTINGS -> showHome()
+            Screen.ACTIVATION, Screen.WAITING, Screen.HOME -> super.onBackPressed()
             Screen.PAIRING -> if (channels.isNotEmpty()) {
                 pairingGeneration++
                 showSettings()
             } else super.onBackPressed()
-            Screen.HOME -> if (section != Section.LIVE) showHome(Section.LIVE)
-                           else super.onBackPressed()
         }
     }
 
-    // ---------- adaptoare liste ----------
-    private inner class CategoryAdapter(
-        private val items: List<String>,
-        private val selected: String?,
-        private val onPick: (String) -> Unit
-    ) : RecyclerView.Adapter<CategoryAdapter.Holder>() {
+    // ---------- rânduri reutilizabile ----------
+    /** Pătrat rotunjit cu logo; fără logo, inițiala canalului pe albastru. */
+    private inner class LogoBox(val frame: FrameLayout) {
+        val initial: TextView = frame.getChildAt(0) as TextView
+        val image: ImageView = frame.getChildAt(1) as ImageView
 
-        inner class Holder(val button: Button) : RecyclerView.ViewHolder(button)
-
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
-            val btn = bigButton("") {}
-            btn.layoutParams = RecyclerView.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(5) }
-            return Holder(btn)
-        }
-
-        override fun getItemCount(): Int = items.size
-
-        override fun onBindViewHolder(holder: Holder, position: Int) {
-            val item = items[position]
-            holder.button.text = if (item == selected) "▶  $item" else item
-            holder.button.setOnClickListener { onPick(item) }
-            holder.button.setOnFocusChangeListener { _, hasFocus ->
-                if (hasFocus) onPick(item)
-            }
-        }
-    }
-
-    private inner class ChannelAdapter(
-        private val items: List<Channel>,
-        private val onPlay: (List<Channel>, Int) -> Unit
-    ) : RecyclerView.Adapter<ChannelAdapter.Holder>() {
-
-        inner class Holder(val row: LinearLayout) : RecyclerView.ViewHolder(row) {
-            val logo: ImageView = row.getChildAt(0) as ImageView
-            val texts: LinearLayout = row.getChildAt(1) as LinearLayout
-            val name: TextView = texts.getChildAt(0) as TextView
-            val group: TextView = texts.getChildAt(1) as TextView
-            val star: TextView = row.getChildAt(2) as TextView
-        }
-
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
-            val row = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setBackgroundResource(R.drawable.row_bg)
-                setPadding(dp(12), dp(7), dp(12), dp(7))
-                isFocusable = true
-                isFocusableInTouchMode = false
-                layoutParams = RecyclerView.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(5) }
-            }
-            val logo = ImageView(this@MainActivity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(60), dp(38))
-                scaleType = ImageView.ScaleType.FIT_CENTER
-            }
-            row.addView(logo)
-            val texts = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                    .apply { marginStart = dp(14) }
-            }
-            texts.addView(label("", 17f, textMain, bold = true))
-            texts.addView(label("", 13f, textDim))
-            row.addView(texts)
-            row.addView(label("", 18f, accent))
-            return Holder(row)
-        }
-
-        override fun getItemCount(): Int = items.size
-
-        override fun onBindViewHolder(holder: Holder, position: Int) {
-            val channel = items[position]
-            holder.name.text = channel.name
-            holder.group.text = channel.group
-            holder.star.text = if (channel.favoriteKey in favorites) "★" else ""
-            holder.row.setOnClickListener { onPlay(items, position) }
-            holder.logo.setImageBitmap(null)
-            holder.logo.tag = channel.logo
+        fun bind(channel: Channel) {
+            initial.text = channel.name.trim().firstOrNull()
+                ?.uppercase() ?: "?"
+            image.setImageBitmap(null)
+            image.tag = channel.logo
             val logoUrl = channel.logo
             if (!logoUrl.isNullOrBlank()) {
                 LogoCache.load(logoUrl) { bmp ->
                     main.post {
-                        if (holder.logo.tag == logoUrl) holder.logo.setImageBitmap(bmp)
+                        if (image.tag == logoUrl) image.setImageBitmap(bmp)
                     }
+                }
+            }
+        }
+    }
+
+    private fun createLogoBox(sizeDp: Int, initialSp: Float): LogoBox {
+        val frame = FrameLayout(this).apply {
+            setBackgroundResource(R.drawable.logo_bg)
+            layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
+        }
+        frame.addView(label("", initialSp, silver, bold = true).apply {
+            gravity = Gravity.CENTER
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        })
+        frame.addView(ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        })
+        return LogoBox(frame)
+    }
+
+    private inner class ChannelHolder(val row: LinearLayout) :
+        RecyclerView.ViewHolder(row) {
+        val logoBox: LogoBox = LogoBox(row.getChildAt(0) as FrameLayout)
+        private val texts: LinearLayout = row.getChildAt(1) as LinearLayout
+        val name: TextView = texts.getChildAt(0) as TextView
+        val subtitle: TextView = texts.getChildAt(1) as TextView
+        val star: TextView = row.getChildAt(2) as TextView
+    }
+
+    private fun createChannelHolder(): ChannelHolder {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundResource(R.drawable.row_bg)
+            setPadding(dp(10), dp(5), dp(12), dp(5))
+            isFocusable = true
+            isFocusableInTouchMode = false
+            layoutParams = RecyclerView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(5) }
+        }
+        row.addView(createLogoBox(44, 19f).frame)
+        val texts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                .apply { marginStart = dp(13) }
+        }
+        texts.addView(label("", 17f, textMain, bold = true, maxLines = 1))
+        texts.addView(label("", 13f, textDim, maxLines = 1))
+        row.addView(texts)
+        row.addView(label("", 20f, starDim).apply {
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(36), ViewGroup.LayoutParams.WRAP_CONTENT)
+        })
+        return ChannelHolder(row)
+    }
+
+    private fun bindChannel(
+        holder: ChannelHolder,
+        channel: Channel,
+        subtitle: String,
+        onClick: () -> Unit
+    ) {
+        holder.name.text = channel.name
+        holder.subtitle.text = subtitle
+        holder.star.text = starText(channel)
+        holder.star.setTextColor(starColor(channel))
+        holder.logoBox.bind(channel)
+        holder.row.setOnClickListener { onClick() }
+        holder.row.setOnLongClickListener {
+            toggleFavorite(channel)
+            holder.star.text = starText(channel)
+            holder.star.setTextColor(starColor(channel))
+            true
+        }
+        holder.row.setOnFocusChangeListener { _, hasFocus ->
+            if (hasFocus) {
+                focusedChannel = channel
+                focusedStar = holder.star
+            }
+        }
+    }
+
+    private inner class GroupHolder(val row: LinearLayout) :
+        RecyclerView.ViewHolder(row) {
+        private val texts: LinearLayout = row.getChildAt(1) as LinearLayout
+        val name: TextView = texts.getChildAt(0) as TextView
+        val count: TextView = row.getChildAt(2) as TextView
+    }
+
+    private fun createGroupHolder(): GroupHolder {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundResource(R.drawable.row_bg)
+            setPadding(dp(10), dp(7), dp(12), dp(7))
+            isFocusable = true
+            isFocusableInTouchMode = false
+            layoutParams = RecyclerView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(5) }
+        }
+        val iconBox = FrameLayout(this).apply {
+            setBackgroundResource(R.drawable.logo_bg)
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(42))
+        }
+        iconBox.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_group)
+            setColorFilter(silver)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        })
+        row.addView(iconBox)
+        val texts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                .apply { marginStart = dp(13) }
+        }
+        texts.addView(label("", 17f, textMain, bold = true, maxLines = 1))
+        row.addView(texts)
+        row.addView(label("", 14f, textDim))
+        return GroupHolder(row)
+    }
+
+    private fun bindGroup(
+        holder: GroupHolder,
+        group: String,
+        count: Int,
+        onClick: () -> Unit
+    ) {
+        holder.name.text = group
+        holder.count.text = if (count == 1) "1 element  ›" else "$count elemente  ›"
+        holder.row.setOnClickListener { onClick() }
+        holder.row.setOnFocusChangeListener { _, hasFocus ->
+            if (hasFocus) {
+                focusedChannel = null
+                focusedStar = null
+            }
+        }
+    }
+
+    // ---------- adaptoare liste ----------
+    private inner class ChannelAdapter(
+        private val items: List<Channel>,
+        private val subtitleOf: (Channel) -> String,
+        private val onPlay: (List<Channel>, Int) -> Unit
+    ) : RecyclerView.Adapter<ChannelHolder>() {
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ChannelHolder =
+            createChannelHolder()
+
+        override fun getItemCount(): Int = items.size
+
+        override fun onBindViewHolder(holder: ChannelHolder, position: Int) {
+            val channel = items[position]
+            bindChannel(holder, channel, subtitleOf(channel)) {
+                onPlay(items, position)
+            }
+        }
+    }
+
+    private inner class GroupAdapter(
+        private val items: List<Pair<String, Int>>,
+        private val onPick: (String) -> Unit
+    ) : RecyclerView.Adapter<GroupHolder>() {
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): GroupHolder =
+            createGroupHolder()
+
+        override fun getItemCount(): Int = items.size
+
+        override fun onBindViewHolder(holder: GroupHolder, position: Int) {
+            val (group, count) = items[position]
+            bindGroup(holder, group, count) { onPick(group) }
+        }
+    }
+
+    /** Carduri orizontale „Cele mai vizionate” / recomandări. */
+    private inner class CardAdapter(
+        private val items: List<Pair<Channel, String>>,
+        private val onPlay: (List<Channel>, Int) -> Unit
+    ) : RecyclerView.Adapter<CardAdapter.Holder>() {
+
+        inner class Holder(val card: LinearLayout) : RecyclerView.ViewHolder(card) {
+            val logoBox: LogoBox = LogoBox(card.getChildAt(0) as FrameLayout)
+            val name: TextView = card.getChildAt(1) as TextView
+            val subtitle: TextView = card.getChildAt(2) as TextView
+        }
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
+            val cardLayout = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                setBackgroundResource(R.drawable.card_bg)
+                setPadding(dp(12), dp(12), dp(12), dp(10))
+                isFocusable = true
+                isFocusableInTouchMode = false
+                layoutParams = RecyclerView.LayoutParams(
+                    dp(152), ViewGroup.LayoutParams.MATCH_PARENT
+                ).apply { marginEnd = dp(12) }
+            }
+            cardLayout.addView(createLogoBox(70, 28f).frame.apply {
+                (layoutParams as LinearLayout.LayoutParams).gravity = Gravity.CENTER_HORIZONTAL
+            })
+            cardLayout.addView(label("", 15f, textMain, bold = true, maxLines = 2).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(9), 0, dp(2))
+            })
+            cardLayout.addView(label("", 12f, textDim, maxLines = 1).apply {
+                gravity = Gravity.CENTER
+            })
+            return Holder(cardLayout)
+        }
+
+        override fun getItemCount(): Int = items.size
+
+        override fun onBindViewHolder(holder: Holder, position: Int) {
+            val (channel, subtitle) = items[position]
+            holder.name.text = channel.name
+            holder.subtitle.text = subtitle
+            holder.logoBox.bind(channel)
+            holder.card.setOnClickListener {
+                onPlay(items.map { it.first }, position)
+            }
+            holder.card.setOnLongClickListener {
+                toggleFavorite(channel)
+                true
+            }
+            holder.card.setOnFocusChangeListener { view, hasFocus ->
+                if (hasFocus) {
+                    focusedChannel = channel
+                    focusedStar = null
+                }
+                val scale = if (hasFocus) 1.04f else 1f
+                view.animate().scaleX(scale).scaleY(scale).setDuration(120).start()
+            }
+        }
+    }
+
+    /** Rezultate căutare: antete, grupuri și canale în aceeași listă. */
+    private sealed class SearchItem {
+        data class Header(val title: String) : SearchItem()
+        data class Group(val name: String, val count: Int) : SearchItem()
+        data class ChannelItem(val channel: Channel, val index: Int) : SearchItem()
+    }
+
+    private inner class SearchAdapter(
+        private val items: List<SearchItem>,
+        private val onPlay: (List<Channel>, Int) -> Unit
+    ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+
+        var channelResults: List<Channel> = emptyList()
+
+        private inner class HeaderHolder(val view: TextView) :
+            RecyclerView.ViewHolder(view)
+
+        override fun getItemViewType(position: Int): Int = when (items[position]) {
+            is SearchItem.Header -> 0
+            is SearchItem.Group -> 1
+            is SearchItem.ChannelItem -> 2
+        }
+
+        override fun onCreateViewHolder(
+            parent: ViewGroup,
+            viewType: Int
+        ): RecyclerView.ViewHolder = when (viewType) {
+            0 -> HeaderHolder(label("", 17f, silver, bold = true).apply {
+                setPadding(dp(4), dp(10), 0, dp(8))
+                layoutParams = RecyclerView.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            })
+            1 -> createGroupHolder()
+            else -> createChannelHolder()
+        }
+
+        override fun getItemCount(): Int = items.size
+
+        override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+            when (val item = items[position]) {
+                is SearchItem.Header -> (holder as HeaderHolder).view.text = item.title
+                is SearchItem.Group -> bindGroup(holder as GroupHolder, item.name, item.count) {
+                    showGroup(item.name, Nav.SEARCH)
+                }
+                is SearchItem.ChannelItem -> bindChannel(
+                    holder as ChannelHolder, item.channel, item.channel.group
+                ) {
+                    onPlay(channelResults, item.index)
                 }
             }
         }

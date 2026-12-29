@@ -5,9 +5,13 @@ import java.io.File
 import java.security.SecureRandom
 import java.util.UUID
 
+/** Statistici locale de redare pentru un canal („Cele mai vizionate”). */
+data class PlayStat(val count: Int, val lastPlayedAt: Long)
+
 /**
  * Stocare locală: playlistul (fișier privat), URL-ul sursă pentru
- * reîmprospătare, favoritele și identitatea dispozitivului.
+ * reîmprospătare, favoritele, istoricul de redare și identitatea
+ * dispozitivului.
  * URL-ul playlistului poate conține credențiale: nu se loghează niciodată.
  */
 class Store(context: Context) {
@@ -41,6 +45,47 @@ class Store(context: Context) {
         val set = favorites()
         if (favorite) set.add(key) else set.remove(key)
         prefs.edit().putStringSet(KEY_FAVORITES, set).apply()
+    }
+
+    /**
+     * Istoric local „Cele mai vizionate”: pentru fiecare canal redat,
+     * numărul de redări și momentul ultimei redări. Cheia e aceeași ca la
+     * favorite (nume + adresă), deci supraviețuiește reîmprospătării listei.
+     * Se salvează ca set de șiruri „cheie:număr:ultimaRedare”.
+     */
+    fun playHistory(): Map<String, PlayStat> {
+        val raw = prefs.getStringSet(KEY_HISTORY, emptySet()) ?: emptySet()
+        val result = mutableMapOf<String, PlayStat>()
+        for (entry in raw) {
+            val parts = entry.split(":")
+            if (parts.size != 3) continue
+            val count = parts[1].toIntOrNull() ?: continue
+            val last = parts[2].toLongOrNull() ?: continue
+            if (count > 0) result[parts[0]] = PlayStat(count, last)
+        }
+        return result
+    }
+
+    fun recordPlay(key: String) {
+        val history = playHistory().toMutableMap()
+        val old = history[key]
+        history[key] = PlayStat(
+            count = (old?.count ?: 0) + 1,
+            lastPlayedAt = System.currentTimeMillis()
+        )
+        // Păstrăm doar cele mai relevante intrări, ca setul să nu crească la nesfârșit.
+        val trimmed = history.entries
+            .sortedWith(compareByDescending<Map.Entry<String, PlayStat>> { it.value.count }
+                .thenByDescending { it.value.lastPlayedAt })
+            .take(MAX_HISTORY_ENTRIES)
+        val encoded = trimmed.mapTo(mutableSetOf()) {
+            "${it.key}:${it.value.count}:${it.value.lastPlayedAt}"
+        }
+        prefs.edit().putStringSet(KEY_HISTORY, encoded).apply()
+    }
+
+    fun clearHistory() {
+        prefs.edit().remove(KEY_HISTORY).apply()
     }
 
     /**
@@ -84,8 +129,10 @@ class Store(context: Context) {
     }
 
     companion object {
+        private const val MAX_HISTORY_ENTRIES = 200
         private const val KEY_PLAYLIST_URL = "playlist_url"
         private const val KEY_FAVORITES = "favorites"
+        private const val KEY_HISTORY = "play_history"
         private const val KEY_DEVICE_ID = "device_id"
         private const val KEY_DEVICE_SECRET = "device_secret"
         private const val KEY_OWNER_EMAIL = "owner_email"

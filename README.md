@@ -1,8 +1,11 @@
 # AMPIPTV — aplicația nouă
 
 Aplicație IPTV nouă, curată, pentru Android TV / Fire TV (și telefon/tabletă),
-asemănătoare ca funcții și interfață cu SmartTV Club. Nu are legătură cu vechea
-aplicație AMPIPTV-Android, care rămâne doar rezervă.
+cu structură de ecrane echivalentă aplicațiilor IPTV moderne (tip SmartTV
+Club), adaptată telecomenzii, dar cu branding propriu AMPIPTV. Temă albastru
+profund cu argintiu: fundal albastru închis, carduri albastre, text secundar
+argintiu, focus D-pad albastru deschis cu contur argintiu. Nu are legătură cu
+vechea aplicație AMPIPTV-Android, care rămâne doar rezervă.
 
 Tehnologie: Kotlin nativ, o singură activitate, Media3 ExoPlayer (HLS),
 ZXing pentru QR. `applicationId`: `com.ampiptv.app`, minSdk 24, targetSdk 35,
@@ -31,16 +34,33 @@ din panou și rutele de cod TV existau deja și sunt refolosite ca atare.
 
 ## Ce face aplicația
 
-- **Ecran principal:** meniu mare — TV în direct, Filme, Seriale, Favorite,
-  Căutare, Setări. Categorii din `group-title`, listă de canale cu logo,
-  OK = redare fullscreen.
-- **Separare Live/Filme/Seriale** după grup (filme/movies/vod/seriale/series),
-  tiparul de episod `S01E03` și extensia fișierului (.mp4/.mkv etc.).
+- **Meniu lateral îngust:** Acasă, Catalog, Favorite, Căutare, Setări, cu
+  iconițe și indicator de secțiune; navigare completă din telecomandă
+  (D-pad), focus albastru deschis cu contur argintiu, clar vizibil.
+  Interfața e scalată după înălțimea ecranului: 10-12 canale vizibile pe
+  1080p, indiferent de densitatea raportată de stick.
+- **Acasă:** logo AMPIPTV, „Cele mai vizionate” — rând orizontal de carduri
+  (logo + nume + număr de vizionări) din istoricul local de redare; fără
+  istoric, „Recomandate pentru tine” din listă. Apoi „Grupuri de canale”,
+  fiecare cu iconiță, nume și număr de elemente.
+- **Catalog:** toate grupurile cu număr de elemente și căutare de grup;
+  deschiderea unui grup arată canalele lui.
+- **Lista de canale:** rânduri închise compacte, logo pătrat rotunjit în
+  stânga (sau inițiala canalului), nume, „Program indisponibil” (nu există
+  EPG încă, nu se inventează program) și stea de favorit în dreapta
+  (☆/★ albastru deschis). OK = redare, OK lung sau tasta galbenă/F =
+  adaugă/scoate de la favorite.
+- **Favorite:** listă proprie, cu stare goală prietenoasă și scurtătură spre
+  Catalog. **Căutare:** canale și grupuri după nume, grupurile primele.
+- **Istoric local:** fiecare redare se salvează local (SharedPreferences,
+  număr de redări + ultima redare), alimentează „Cele mai vizionate” și se
+  poate șterge din Setări. Nu pleacă nimic de pe dispozitiv.
 - **Player:** fullscreen ExoPlayer, Sus/Jos schimbă canalul, Back revine la
-  listă, tasta galbenă sau F adaugă/scoate de la favorite.
-- **Căutare** după nume, **favorite** salvate local, playlist salvat local.
-- **Cod TV + QR (secundar, din Setări):** cod de 6 cifre, QR spre pagina
-  mobilă, lista trimisă de pe telefon se încarcă automat.
+  lista din care ai pornit (pe canalul redat), tasta galbenă sau F adaugă/
+  scoate de la favorite, titlu cu nume și „Program indisponibil”.
+- **Cod TV + QR și link M3U manual (secundar, din Setări):** cod de 6 cifre,
+  QR spre pagina mobilă, lista trimisă de pe telefon se încarcă automat.
+  Nu ocolesc activarea cu e-mail.
 - **Parser M3U robust:** atribute `tvg-id`/`tvg-name`/`tvg-logo`/`group-title`,
   nume cu virgule, `#EXTGRP`, `#EXTVLCOPT` (User-Agent/Referer), ordinea din
   playlist păstrată. Teste unitare în `app/src/test`, rulate în CI.
@@ -82,7 +102,7 @@ Permite instalarea din surse necunoscute pentru Downloader, dacă ți se cere.
 
 - EPG / ghid TV (XMLTV), cu program curent și următor.
 - Cont Xtream adăugat manual (utilizator/parolă/server), pe lângă M3U.
-- Mai multe playlisturi, istoric/continuare vizionare, control parental.
+- Mai multe playlisturi, continuare vizionare (VOD), control parental.
 - Alegere pistă audio/subtitrare în player, reconectare automată la căderea
   streamului.
 - Keystore propriu de semnare pentru distribuție.

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Marca AMPIPTV: pătrat albastru rotunjit cu triunghi de redare argintiu. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path
+        android:fillColor="#1F6FEB"
+        android:pathData="M10,3 H38 Q45,3 45,10 V38 Q45,45 38,45 H10 Q3,45 3,38 V10 Q3,3 10,3 Z" />
+    <path
+        android:fillColor="#E8F0FA"
+        android:pathData="M20,15 L34,24 L20,33 Z" />
+</vector>
