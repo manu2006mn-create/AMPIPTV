@@ -1,0 +1,72 @@
+name: Build Android APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android platform 35
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Unit tests (parser M3U)
+        run: gradle testDebugUnitTest --stacktrace
+
+      - name: Build release APKs (split pe ABI)
+        run: gradle assembleRelease --stacktrace
+
+      - name: Rename APKs with friendly names
+        run: |
+          mkdir -p dist
+          find app/build/outputs/apk/release -name '*.apk' -print
+          for f in app/build/outputs/apk/release/*.apk; do
+            case "$f" in
+              *arm64-v8a*) cp "$f" dist/AMPIPTV-arm64.apk ;;
+              *armeabi-v7a*) cp "$f" dist/AMPIPTV-arm.apk ;;
+              *x86_64*) cp "$f" dist/AMPIPTV-x86_64.apk ;;
+              *x86*) cp "$f" dist/AMPIPTV-x86.apk ;;
+              *) cp "$f" "dist/$(basename "$f")" ;;
+            esac
+          done
+          ls -lh dist
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ampiptv-android-apk
+          path: dist/*.apk
+          if-no-files-found: error
+
+      - name: Publish test release with direct APK links
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create test-aplicatie-noua dist/*.apk \
+            --title "AMPIPTV aplicatie noua - test" \
+            --notes "APK de test AMPIPTV (aplicatia noua). AMPIPTV-arm.apk pentru stick Fire TV, AMPIPTV-x86_64.apk pentru emulatorul Android Studio." \
+            --prerelease \
+          || gh release upload test-aplicatie-noua dist/*.apk --clobber
