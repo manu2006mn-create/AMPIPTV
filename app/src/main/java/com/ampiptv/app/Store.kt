@@ -44,17 +44,32 @@ class Store(context: Context) {
     }
 
     /**
-     * Identitatea proprie a aplicației noi, generată la prima pornire.
-     * Serverul actual acceptă doar dispozitive aprobate din vechiul sistem;
-     * vezi README pentru ajustarea de server necesară.
+     * Identitatea dispozitivului, generată la prima pornire, în formatul
+     * acceptat de serverul de activare existent (UUID simplu, ca înainte).
+     * Identitățile vechi cu prefix „amp-” se înlocuiesc automat, pentru că
+     * serverul nu le-a înregistrat niciodată.
      */
     fun deviceId(): String {
         var id = prefs.getString(KEY_DEVICE_ID, null)
-        if (id.isNullOrBlank()) {
-            id = "amp-" + UUID.randomUUID().toString()
+        if (id.isNullOrBlank() || !UUID_PATTERN.matches(id)) {
+            id = UUID.randomUUID().toString()
             prefs.edit().putString(KEY_DEVICE_ID, id).apply()
         }
         return id
+    }
+
+    fun ownerEmail(): String? = prefs.getString(KEY_OWNER_EMAIL, null)
+
+    fun saveOwnerEmail(email: String) {
+        prefs.edit().putString(KEY_OWNER_EMAIL, email.trim().lowercase()).apply()
+    }
+
+    /** Aprobarea confirmată de server, păstrată ca aplicația să pornească
+     *  direct în canale chiar dacă serverul nu răspunde momentan. */
+    fun isApprovedCached(): Boolean = prefs.getBoolean(KEY_APPROVED, false)
+
+    fun saveApproved(approved: Boolean) {
+        prefs.edit().putBoolean(KEY_APPROVED, approved).apply()
     }
 
     fun deviceSecret(): String {
@@ -73,5 +88,10 @@ class Store(context: Context) {
         private const val KEY_FAVORITES = "favorites"
         private const val KEY_DEVICE_ID = "device_id"
         private const val KEY_DEVICE_SECRET = "device_secret"
+        private const val KEY_OWNER_EMAIL = "owner_email"
+        private const val KEY_APPROVED = "approved"
+        private val UUID_PATTERN = Regex(
+            "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+        )
     }
 }

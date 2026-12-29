@@ -8,15 +8,29 @@ Tehnologie: Kotlin nativ, o singură activitate, Media3 ExoPlayer (HLS),
 ZXing pentru QR. `applicationId`: `com.ampiptv.app`, minSdk 24, targetSdk 35,
 landscape, navigare completă din telecomandă (D-pad, focus vizibil).
 
-## Ce face prima versiune
+## Fluxul de activare (ca înainte)
 
-- **Prima pornire, fără playlist:** ecran de asociere cu cod TV mare de 6 cifre,
-  QR și instrucțiuni în română („Scanează cu telefonul și adaugă lista ta”),
-  plus adăugare manuală a linkului M3U din telecomandă/tastatură.
-- **Asociere prin telefon:** codul se cere de la serverul Cloudflare existent
-  (Worker-ul cu rutele `/api/pairings` și pagina mobilă `/adauga`), QR-ul duce
-  la pagina mobilă cu codul precompletat, aplicația așteaptă lista prin
-  polling (3 secunde, maximum 10 minute) și o încarcă automat.
+1. **Prima pornire:** utilizatorul introduce adresa de e-mail în aplicație.
+2. Aplicația își generează Device ID + cheie proprie și trimite cererea la
+   serverul existent; cererea apare în **panoul administratorului**, cu
+   e-mailul utilizatorului.
+3. Aplicația arată „În așteptarea aprobării”, cu Device ID-ul, și verifică
+   automat starea la fiecare 8 secunde.
+4. **Administratorul aprobă din panou și pune lista (playlistul) din panou.**
+5. Aplicația primește automat lista de pe server, o salvează local și intră
+   direct în meniul principal. La fiecare pornire lista se reîmprospătează
+   tăcut de pe server; din Setări se poate reîmprospăta și manual.
+6. Dacă abonamentul e inactiv/expirat sau dispozitivul e dezactivat,
+   aplicația arată clar mesajul. Adăugarea manuală a listei și codul TV/QR
+   rămân doar opțiuni secundare în Setări, după aprobare — nu ocolesc
+   activarea.
+
+Serverul Cloudflare existent nu a trebuit modificat: înregistrarea cu
+e-mail, panoul administratorului, starea de aprobare/abonament, lista pusă
+din panou și rutele de cod TV existau deja și sunt refolosite ca atare.
+
+## Ce face aplicația
+
 - **Ecran principal:** meniu mare — TV în direct, Filme, Seriale, Favorite,
   Căutare, Setări. Categorii din `group-title`, listă de canale cu logo,
   OK = redare fullscreen.
@@ -24,37 +38,15 @@ landscape, navigare completă din telecomandă (D-pad, focus vizibil).
   tiparul de episod `S01E03` și extensia fișierului (.mp4/.mkv etc.).
 - **Player:** fullscreen ExoPlayer, Sus/Jos schimbă canalul, Back revine la
   listă, tasta galbenă sau F adaugă/scoate de la favorite.
-- **Căutare** după nume, **favorite** salvate local, playlist salvat local,
-  reîmprospătare / schimbare / ștergere listă și cod TV nou din Setări.
+- **Căutare** după nume, **favorite** salvate local, playlist salvat local.
+- **Cod TV + QR (secundar, din Setări):** cod de 6 cifre, QR spre pagina
+  mobilă, lista trimisă de pe telefon se încarcă automat.
 - **Parser M3U robust:** atribute `tvg-id`/`tvg-name`/`tvg-logo`/`group-title`,
   nume cu virgule, `#EXTGRP`, `#EXTVLCOPT` (User-Agent/Referer), ordinea din
   playlist păstrată. Teste unitare în `app/src/test`, rulate în CI.
 
 Fără playlisturi, canale sau credențiale reale în cod. Adresa listei nu se
 loghează niciodată.
-
-## ⚠️ Ajustarea de server care mai trebuie (pas separat)
-
-Contractul actual al serverului acceptă crearea codului doar pentru
-**dispozitive aprobate din vechiul sistem de activare** (verifică
-`X-Device-Id`/`X-Device-Secret` față de utilizatorii existenți, cu abonament
-activ). Aplicația nouă își generează propria identitate (`amp-<uuid>` +
-secret aleatoriu, salvate local) și o trimite la fel, dar serverul o va
-respinge până la ajustare.
-
-Ce trebuie schimbat în Worker, într-un pas separat, aprobat de Manu:
-
-1. La `POST /api/pairings` și `GET /api/pairings/:code/playlist`, acceptă și
-   dispozitive necunoscute ale aplicației noi: dacă `X-Device-Id` începe cu
-   `amp-` și secretul are format valid, înregistrează dispozitivul la prima
-   cerere (păstrează hash-ul secretului, ca la dispozitivele existente) și
-   leagă codul de el. Rate-limit pe IP/dispozitiv rămâne obligatoriu.
-2. Alternativ, o rută nouă de înregistrare pentru aplicația nouă, cu aceleași
-   reguli (cod 6 cifre, expirare 10 minute, preluare o singură dată, fără
-   logarea URL-ului listei).
-
-Până atunci, dacă serverul respinge dispozitivul, aplicația arată clar
-mesajul și oferă adăugarea manuală a linkului M3U, care merge fără server.
 
 ## Cum se compilează
 
@@ -88,7 +80,6 @@ Permite instalarea din surse necunoscute pentru Downloader, dacă ți se cere.
 
 ## Ce mai lipsește
 
-- Ajustarea de server pentru dispozitivele aplicației noi (mai sus).
 - EPG / ghid TV (XMLTV), cu program curent și următor.
 - Cont Xtream adăugat manual (utilizator/parolă/server), pe lângă M3U.
 - Mai multe playlisturi, istoric/continuare vizionare, control parental.

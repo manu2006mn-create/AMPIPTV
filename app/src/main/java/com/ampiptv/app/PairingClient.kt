@@ -40,8 +40,8 @@ class PairingClient(private val store: Store) {
                     }
                 }
                 code == 401 || code == 403 -> PairingResult.Error(
-                    "Serverul nu recunoaște încă acest dispozitiv. " +
-                        "Poți adăuga lista manual, cu butonul de mai jos."
+                    "Dispozitivul nu e aprobat sau abonamentul e inactiv. " +
+                        "Verifică activarea în Setări sau vorbește cu administratorul."
                 )
                 code == 404 -> PairingResult.Error(
                     "Asocierea prin cod nu este activă pe server. " +
@@ -49,7 +49,7 @@ class PairingClient(private val store: Store) {
                 )
                 else -> PairingResult.Error(
                     "Serverul a refuzat crearea codului (HTTP $code). " +
-                        "Poți adăuga lista manual."
+                        "Încearcă din nou sau adaugă lista manual."
                 )
             }
         } catch (_: Exception) {

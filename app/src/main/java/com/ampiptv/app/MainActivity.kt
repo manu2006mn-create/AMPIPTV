@@ -33,13 +33,14 @@ import java.util.concurrent.Executors
 
 /**
  * AMPIPTV — aplicație nouă, o singură activitate, interfață de televizor:
- * ecran de asociere cu cod TV + QR, meniu mare (TV în direct / Filme /
+ * activare cu e-mail și aprobare din panoul administratorului (ca înainte),
+ * apoi ecran de asociere cu cod TV + QR, meniu mare (TV în direct / Filme /
  * Seriale / Favorite / Căutare / Setări), categorii, canale, player fullscreen.
  * Navigare completă din telecomandă (D-pad), focus vizibil.
  */
 class MainActivity : AppCompatActivity() {
 
-    private enum class Screen { PAIRING, HOME, SEARCH, SETTINGS, PLAYER }
+    private enum class Screen { ACTIVATION, WAITING, PAIRING, HOME, SEARCH, SETTINGS, PLAYER }
 
     private lateinit var store: Store
     private val io = Executors.newSingleThreadExecutor()
@@ -74,7 +75,15 @@ class MainActivity : AppCompatActivity() {
         if (saved != null) {
             channels = M3uParser.parse(saved)
         }
-        if (channels.isNotEmpty()) showHome(Section.LIVE) else showPairing()
+        val email = store.ownerEmail()
+        when {
+            email.isNullOrBlank() -> showActivation()
+            store.isApprovedCached() && channels.isNotEmpty() -> {
+                showHome(Section.LIVE)
+                syncPlaylistInBackground()
+            }
+            else -> showWaiting(email, registerFirst = false)
+        }
     }
 
     override fun onDestroy() {
@@ -118,7 +127,294 @@ class MainActivity : AppCompatActivity() {
     private fun toast(msg: String) =
         Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
 
-    // ---------- ecran asociere ----------
+    // ---------- activare cu e-mail + aprobare din panou ----------
+    private fun showActivation() {
+        screen = Screen.ACTIVATION
+        pairingGeneration++
+
+        val root = rootLayout()
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(64), dp(48), dp(64), dp(48))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+        content.addView(label("AMPIPTV", 44f, textMain, bold = true))
+        content.addView(label("Activare", 28f, textMain, bold = true).apply {
+            setPadding(0, dp(28), 0, dp(8))
+        })
+        content.addView(label(
+            "Introdu adresa ta de e-mail. Cererea ajunge la administrator, " +
+                "care îți aprobă accesul și îți pune lista de canale.",
+            19f, textDim
+        ).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(28))
+        })
+        val emailInput = EditText(this).apply {
+            hint = "adresa@email.com"
+            textSize = 20f
+            setSingleLine(true)
+            setTextColor(textMain)
+            setHintTextColor(textDim)
+            setBackgroundResource(R.drawable.focusable_bg)
+            setPadding(dp(20), dp(16), dp(20), dp(16))
+            store.ownerEmail()?.let { setText(it) }
+            layoutParams = LinearLayout.LayoutParams(dp(560), ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        content.addView(emailInput)
+        val sendBtn = bigButton("Trimite cererea de activare") {
+            val email = emailInput.text.toString().trim().lowercase()
+            if (!EMAIL_PATTERN.matches(email)) {
+                toast("Introdu o adresă de e-mail validă.")
+            } else {
+                store.saveOwnerEmail(email)
+                showWaiting(email, registerFirst = true)
+            }
+        }
+        content.addView(sendBtn, LinearLayout.LayoutParams(
+            dp(560), ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(18) })
+        content.addView(label("Device ID: ${store.deviceId()}", 15f, textDim).apply {
+            setPadding(0, dp(28), 0, 0)
+        })
+
+        root.addView(content)
+        setContentView(root)
+        emailInput.requestFocus()
+    }
+
+    private fun showWaiting(email: String, registerFirst: Boolean) {
+        screen = Screen.WAITING
+        val generation = ++pairingGeneration
+
+        val root = rootLayout()
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(64), dp(48), dp(64), dp(48))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+        content.addView(label("AMPIPTV", 44f, textMain, bold = true))
+        val title = label("În așteptarea aprobării", 30f, textMain, bold = true).apply {
+            setPadding(0, dp(32), 0, dp(10))
+        }
+        content.addView(title)
+        val status = label(
+            "Cererea pentru $email a fost trimisă administratorului.\n" +
+                "După aprobare, lista de canale se încarcă automat aici.",
+            19f, textDim
+        ).apply { gravity = Gravity.CENTER }
+        content.addView(status)
+        val spinner = ProgressBar(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply {
+                topMargin = dp(28)
+                gravity = Gravity.CENTER_HORIZONTAL
+            }
+        }
+        content.addView(spinner)
+        content.addView(label("Device ID: ${store.deviceId()}", 16f, textDim).apply {
+            setPadding(0, dp(28), 0, dp(20))
+        })
+        val checkBtn = bigButton("Verifică acum") { showWaiting(email, registerFirst = false) }
+        content.addView(checkBtn, LinearLayout.LayoutParams(
+            dp(480), ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+        val changeBtn = bigButton("Schimbă e-mailul") { showActivation() }
+        content.addView(changeBtn, LinearLayout.LayoutParams(
+            dp(480), ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(14) })
+        if (store.isApprovedCached() && channels.isNotEmpty()) {
+            val enterBtn = bigButton("Intră la canale") {
+                pairingGeneration++
+                showHome(Section.LIVE)
+            }
+            content.addView(enterBtn, LinearLayout.LayoutParams(
+                dp(480), ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(14) })
+        }
+
+        root.addView(content)
+        setContentView(root)
+        checkBtn.requestFocus()
+
+        io.execute { pollActivation(generation, email, registerFirst, title, status, spinner) }
+    }
+
+    /** Înregistrare + polling stare, ca vechea aplicație. Fir de fundal. */
+    private fun pollActivation(
+        generation: Int,
+        email: String,
+        registerFirst: Boolean,
+        title: TextView,
+        status: TextView,
+        spinner: ProgressBar
+    ) {
+        val client = ActivationClient(store)
+        var needRegister = registerFirst
+        while (generation == pairingGeneration) {
+            val result = if (needRegister) {
+                needRegister = false
+                client.register(email)
+            } else {
+                client.status()
+            }
+            when (result) {
+                is ActivationResult.Active -> {
+                    if (!result.accessActive) {
+                        store.saveApproved(false)
+                        main.post {
+                            if (generation != pairingGeneration) return@post
+                            title.text = "Abonament inactiv sau expirat"
+                            status.text = "Dispozitivul e aprobat, dar abonamentul nu e activ. " +
+                                "Vorbește cu administratorul."
+                        }
+                    } else {
+                        store.saveApproved(true)
+                        main.post {
+                            if (generation != pairingGeneration) return@post
+                            title.text = "Aprobat!"
+                            status.text = "Încarc lista de canale pusă de administrator…"
+                        }
+                        if (syncPlaylistOnce(client, generation, title, status, spinner)) return
+                    }
+                }
+                ActivationResult.Pending -> {
+                    store.saveApproved(false)
+                    main.post {
+                        if (generation != pairingGeneration) return@post
+                        title.text = "În așteptarea aprobării"
+                        status.text = "Cererea pentru $email e la administrator.\n" +
+                            "După aprobare, lista de canale se încarcă automat aici."
+                    }
+                }
+                ActivationResult.UnknownDevice -> {
+                    // Serverul nu ne cunoaște încă: trimitem cererea.
+                    needRegister = true
+                    continue
+                }
+                ActivationResult.Revoked -> {
+                    store.saveApproved(false)
+                    main.post {
+                        if (generation != pairingGeneration) return@post
+                        spinner.visibility = View.GONE
+                        title.text = "Acces dezactivat"
+                        status.text = "Acest dispozitiv a fost dezactivat de administrator."
+                    }
+                    return
+                }
+                is ActivationResult.Error -> main.post {
+                    if (generation != pairingGeneration) return@post
+                    status.text = result.message + "\nReîncerc automat…"
+                }
+                else -> Unit
+            }
+            try {
+                Thread.sleep(Config.ACTIVATION_POLL_MS)
+            } catch (_: InterruptedException) {
+                return
+            }
+        }
+    }
+
+    /**
+     * Descarcă lista pusă de administrator în panou. Întoarce true dacă
+     * am intrat în canale și polling-ul se poate opri.
+     */
+    private fun syncPlaylistOnce(
+        client: ActivationClient,
+        generation: Int,
+        title: TextView,
+        status: TextView,
+        spinner: ProgressBar
+    ): Boolean {
+        return when (val result = client.downloadPlaylist()) {
+            is ActivationResult.Playlist -> {
+                val parsed = M3uParser.parse(result.content)
+                if (parsed.isEmpty()) {
+                    main.post {
+                        if (generation != pairingGeneration) return@post
+                        status.text = "Lista primită de la administrator nu conține canale. " +
+                            "Reîncerc automat…"
+                    }
+                    false
+                } else {
+                    store.savePlaylist(result.content, null)
+                    main.post {
+                        if (generation != pairingGeneration) return@post
+                        channels = parsed
+                        favorites = store.favorites()
+                        toast("Listă încărcată: ${parsed.size} canale")
+                        showHome(Section.LIVE)
+                    }
+                    true
+                }
+            }
+            ActivationResult.WaitingPlaylist -> {
+                main.post {
+                    if (generation != pairingGeneration) return@post
+                    title.text = "Aprobat!"
+                    status.text = "Administratorul îți pune lista de canale. " +
+                        "Apare aici automat, fără să faci nimic."
+                }
+                false
+            }
+            is ActivationResult.Active -> {
+                store.saveApproved(false)
+                main.post {
+                    if (generation != pairingGeneration) return@post
+                    title.text = "Abonament inactiv sau expirat"
+                    status.text = "Vorbește cu administratorul pentru reactivare."
+                }
+                false
+            }
+            ActivationResult.Revoked -> {
+                store.saveApproved(false)
+                main.post {
+                    if (generation != pairingGeneration) return@post
+                    spinner.visibility = View.GONE
+                    title.text = "Acces dezactivat"
+                    status.text = "Acest dispozitiv a fost dezactivat de administrator."
+                }
+                true
+            }
+            is ActivationResult.Error -> {
+                main.post {
+                    if (generation != pairingGeneration) return@post
+                    status.text = result.message + "\nReîncerc automat…"
+                }
+                false
+            }
+            else -> false
+        }
+    }
+
+    /** Reîmprospătare tăcută a listei de pe server, la pornire. */
+    private fun syncPlaylistInBackground() {
+        io.execute {
+            val client = ActivationClient(store)
+            val status = client.status()
+            if (status is ActivationResult.Active && status.accessActive) {
+                val result = client.downloadPlaylist()
+                if (result is ActivationResult.Playlist) {
+                    val parsed = M3uParser.parse(result.content)
+                    if (parsed.isNotEmpty()) {
+                        store.savePlaylist(result.content, null)
+                        main.post {
+                            channels = parsed
+                            if (screen == Screen.HOME) showHome(section)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------- ecran asociere (opțiune secundară, din Setări) ----------
     private fun showPairing() {
         screen = Screen.PAIRING
         val generation = ++pairingGeneration
@@ -521,7 +817,8 @@ class MainActivity : AppCompatActivity() {
         }
         content.addView(label("Setări", 30f, textMain, bold = true))
         content.addView(label(
-            "${channels.size} canale încărcate · AMPIPTV 1.0.0",
+            "${channels.size} canale încărcate · AMPIPTV 1.0.0\n" +
+                "Cont: ${store.ownerEmail() ?: "—"}\nDevice ID: ${store.deviceId()}",
             16f, textDim
         ).apply { setPadding(0, dp(4), 0, dp(22)) })
 
@@ -532,26 +829,46 @@ class MainActivity : AppCompatActivity() {
             ).apply { bottomMargin = dp(12) })
         }
 
-        settingButton("Reîmprospătează lista") {
-            val url = store.playlistUrl()
-            if (url == null) {
-                toast("Nu am adresa listei salvată. Adaug-o din nou, manual sau prin cod.")
-            } else {
-                toast("Reîmprospătez lista…")
-                io.execute { loadPlaylistFromUrl(url, pairingGeneration) }
+        settingButton("Reîmprospătează lista de pe server") {
+            toast("Reîmprospătez lista…")
+            io.execute {
+                val client = ActivationClient(store)
+                when (val result = client.downloadPlaylist()) {
+                    is ActivationResult.Playlist -> {
+                        val parsed = M3uParser.parse(result.content)
+                        if (parsed.isNotEmpty()) {
+                            store.savePlaylist(result.content, null)
+                            main.post {
+                                channels = parsed
+                                toast("Listă actualizată: ${parsed.size} canale")
+                                showSettings()
+                            }
+                        } else {
+                            main.post { toast("Lista de pe server nu conține canale.") }
+                        }
+                    }
+                    ActivationResult.WaitingPlaylist ->
+                        main.post { toast("Administratorul nu a pus încă lista.") }
+                    is ActivationResult.Error ->
+                        main.post { toast(result.message) }
+                    else ->
+                        main.post { toast("Nu am putut actualiza lista. Verifică activarea.") }
+                }
             }
         }
         settingButton("Schimbă lista (link M3U manual)") { showManualDialog() }
-        settingButton("Cod TV nou (adaugă lista de pe telefon)") { showPairing() }
-        settingButton("Șterge lista") {
+        settingButton("Cod TV (adaugă lista de pe telefon)") { showPairing() }
+        settingButton("Șterge lista locală") {
             AlertDialog.Builder(this)
-                .setTitle("Ștergi lista?")
-                .setMessage("Canalele și adresa listei se șterg de pe acest dispozitiv.")
+                .setTitle("Ștergi lista locală?")
+                .setMessage("Canalele se șterg de pe acest dispozitiv și se descarcă din nou de pe server.")
                 .setPositiveButton("Șterge") { _, _ ->
                     store.clearPlaylist()
                     channels = emptyList()
                     category = null
-                    showPairing()
+                    val email = store.ownerEmail()
+                    if (email.isNullOrBlank()) showActivation()
+                    else showWaiting(email, registerFirst = false)
                 }
                 .setNegativeButton("Renunță", null)
                 .show()
@@ -669,9 +986,10 @@ class MainActivity : AppCompatActivity() {
         when (screen) {
             Screen.PLAYER -> exitPlayer()
             Screen.SEARCH, Screen.SETTINGS -> showHome(section)
+            Screen.ACTIVATION, Screen.WAITING -> super.onBackPressed()
             Screen.PAIRING -> if (channels.isNotEmpty()) {
                 pairingGeneration++
-                showHome(section)
+                showSettings()
             } else super.onBackPressed()
             Screen.HOME -> if (section != Section.LIVE) showHome(Section.LIVE)
                            else super.onBackPressed()
@@ -768,5 +1086,9 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    companion object {
+        private val EMAIL_PATTERN = Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
     }
 }
