@@ -148,11 +148,27 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** Logo AMPIPTV: marcaj cu triunghi de redare + „AMP” argintiu, „IPTV” albastru deschis. */
+    /**
+     * Logo AMPIPTV. Dacă resursa `ic_logo_full` există (logo-ul real,
+     * decodat din logo/logo-ui.b64 în CI — vezi logo/WORKFLOW-LOGO.md),
+     * se afișează imaginea completă, care conține deja textul AMP IPTV.
+     * Fără resursă (build local), rămâne marcajul vectorial + wordmark.
+     */
     private fun logoView(textSp: Float = 26f): LinearLayout {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+        }
+        val fullLogoRes = resources.getIdentifier("ic_logo_full", "drawable", packageName)
+        if (fullLogoRes != 0) {
+            val size = dp((textSp * 2f).toInt())
+            row.addView(ImageView(this).apply {
+                setImageResource(fullLogoRes)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                contentDescription = "AMPIPTV"
+                layoutParams = LinearLayout.LayoutParams(size, size)
+            })
+            return row
         }
         val markSize = dp((textSp * 1.35f).toInt())
         row.addView(ImageView(this).apply {

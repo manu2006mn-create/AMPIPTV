@@ -1,13 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Fundalul iconiței adaptive: albastrul profund al logo-ului AMPIPTV
+     (#04132A), ca logo-ul decodat în CI să se așeze fără cusătură vizibilă. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
     <path
-        android:fillColor="#0C1E38"
+        android:fillColor="#04132A"
         android:pathData="M0,0 H108 V108 H0 Z" />
-    <path
-        android:fillColor="#1F6FEB"
-        android:pathData="M0,78 H108 V108 H0 Z" />
 </vector>
