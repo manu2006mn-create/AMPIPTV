@@ -65,7 +65,19 @@ class MainActivity : AppCompatActivity() {
     private val textMain = Color.WHITE
     private val textDim = Color.parseColor("#B9C6DE")
 
-    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+    /**
+     * Scală de interfață pentru televizor: pe un ecran 1080p rândurile trebuie
+     * să fie compacte (10-12 canale vizibile), indiferent de densitatea
+     * raportată de stick (540dp, 720dp etc.). Toate dimensiunile dp/sp trec
+     * prin această scală, ca proporțiile să rămână aceleași pe orice ecran.
+     */
+    private val uiScale: Float by lazy {
+        val heightDp = resources.displayMetrics.heightPixels / resources.displayMetrics.density
+        (heightDp / 780f).coerceIn(0.60f, 0.95f)
+    }
+
+    private fun dp(v: Int): Int = (v * uiScale * resources.displayMetrics.density).toInt()
+    private fun sp(v: Float): Float = v * uiScale
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -97,7 +109,7 @@ class MainActivity : AppCompatActivity() {
     private fun label(text: String, sizeSp: Float, color: Int = textMain, bold: Boolean = false): TextView =
         TextView(this).apply {
             this.text = text
-            textSize = sizeSp
+            textSize = sp(sizeSp)
             setTextColor(color)
             if (bold) setTypeface(typeface, Typeface.BOLD)
         }
@@ -105,11 +117,13 @@ class MainActivity : AppCompatActivity() {
     private fun bigButton(text: String, onClick: () -> Unit): Button =
         Button(this).apply {
             this.text = text
-            textSize = 18f
+            textSize = sp(17f)
             setTextColor(textMain)
             isAllCaps = false
             gravity = Gravity.CENTER_VERTICAL or Gravity.START
-            setPadding(dp(20), dp(14), dp(20), dp(14))
+            setPadding(dp(16), dp(9), dp(16), dp(9))
+            minHeight = 0
+            minimumHeight = 0
             setBackgroundResource(R.drawable.focusable_bg)
             isFocusable = true
             isFocusableInTouchMode = false
@@ -155,7 +169,7 @@ class MainActivity : AppCompatActivity() {
         })
         val emailInput = EditText(this).apply {
             hint = "adresa@email.com"
-            textSize = 20f
+            textSize = sp(19f)
             setSingleLine(true)
             setTextColor(textMain)
             setHintTextColor(textDim)
@@ -581,7 +595,7 @@ class MainActivity : AppCompatActivity() {
     private fun showManualDialog() {
         val input = EditText(this).apply {
             hint = "https://…/lista.m3u"
-            textSize = 17f
+            textSize = sp(16f)
             setSingleLine(true)
             store.playlistUrl()?.let { setText(it) }
         }
@@ -636,11 +650,11 @@ class MainActivity : AppCompatActivity() {
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(panel)
-            setPadding(dp(18), dp(28), dp(18), dp(18))
-            layoutParams = LinearLayout.LayoutParams(dp(250), ViewGroup.LayoutParams.MATCH_PARENT)
+            setPadding(dp(14), dp(20), dp(14), dp(14))
+            layoutParams = LinearLayout.LayoutParams(dp(230), ViewGroup.LayoutParams.MATCH_PARENT)
         }
-        bar.addView(label("AMPIPTV", 28f, textMain, bold = true).apply {
-            setPadding(dp(8), 0, 0, dp(24))
+        bar.addView(label("AMPIPTV", 24f, textMain, bold = true).apply {
+            setPadding(dp(6), 0, 0, dp(16))
         })
         val items = listOf(
             "live" to "TV în direct",
@@ -663,7 +677,7 @@ class MainActivity : AppCompatActivity() {
             }
             bar.addView(btn, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(10) })
+            ).apply { bottomMargin = dp(6) })
             if (key == active) btn.post { btn.requestFocus() }
         }
         return bar
@@ -691,15 +705,15 @@ class MainActivity : AppCompatActivity() {
 
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(28), dp(28), dp(28), dp(20))
+            setPadding(dp(20), dp(18), dp(20), dp(14))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
         }
-        content.addView(label(sectionTitle(target), 30f, textMain, bold = true))
+        content.addView(label(sectionTitle(target), 26f, textMain, bold = true))
         content.addView(label(
             if (inSection.isEmpty()) "Nimic aici în lista ta, deocamdată."
             else "${inSection.size} titluri · ${categories.size} categorii",
-            16f, textDim
-        ).apply { setPadding(0, dp(4), 0, dp(16)) })
+            14f, textDim
+        ).apply { setPadding(0, dp(2), 0, dp(10)) })
 
         val panes = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -720,8 +734,8 @@ class MainActivity : AppCompatActivity() {
 
         val categoryList = RecyclerView(this).apply {
             layoutManager = LinearLayoutManager(this@MainActivity)
-            layoutParams = LinearLayout.LayoutParams(dp(300), ViewGroup.LayoutParams.MATCH_PARENT)
-                .apply { marginEnd = dp(20) }
+            layoutParams = LinearLayout.LayoutParams(dp(260), ViewGroup.LayoutParams.MATCH_PARENT)
+                .apply { marginEnd = dp(14) }
             adapter = CategoryAdapter(categories, category) { cat -> showCategory(cat) }
         }
         panes.addView(categoryList)
@@ -739,15 +753,15 @@ class MainActivity : AppCompatActivity() {
         root.addView(sidebar("favorites"))
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(28), dp(28), dp(28), dp(20))
+            setPadding(dp(20), dp(18), dp(20), dp(14))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
         }
-        content.addView(label("Favorite", 30f, textMain, bold = true))
+        content.addView(label("Favorite", 26f, textMain, bold = true))
         content.addView(label(
             if (favs.isEmpty()) "Nu ai favorite încă. În player, apasă tasta galbenă sau F."
             else "${favs.size} favorite",
-            16f, textDim
-        ).apply { setPadding(0, dp(4), 0, dp(16)) })
+            14f, textDim
+        ).apply { setPadding(0, dp(2), 0, dp(10)) })
         val list = RecyclerView(this).apply {
             layoutManager = LinearLayoutManager(this@MainActivity)
             layoutParams = LinearLayout.LayoutParams(
@@ -766,20 +780,20 @@ class MainActivity : AppCompatActivity() {
         root.addView(sidebar("search"))
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(28), dp(28), dp(28), dp(20))
+            setPadding(dp(20), dp(18), dp(20), dp(14))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
         }
-        content.addView(label("Căutare", 30f, textMain, bold = true))
+        content.addView(label("Căutare", 26f, textMain, bold = true))
         val input = EditText(this).apply {
             hint = "Scrie numele canalului sau filmului…"
-            textSize = 19f
+            textSize = sp(18f)
             setTextColor(textMain)
             setHintTextColor(textDim)
             setBackgroundResource(R.drawable.row_bg)
-            setPadding(dp(18), dp(14), dp(18), dp(14))
+            setPadding(dp(14), dp(9), dp(14), dp(9))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(16); bottomMargin = dp(16) }
+            ).apply { topMargin = dp(10); bottomMargin = dp(10) }
         }
         content.addView(input)
         val results = RecyclerView(this).apply {
@@ -813,9 +827,9 @@ class MainActivity : AppCompatActivity() {
         }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(28), dp(28), dp(48), dp(28))
+            setPadding(dp(20), dp(18), dp(36), dp(20))
         }
-        content.addView(label("Setări", 30f, textMain, bold = true))
+        content.addView(label("Setări", 26f, textMain, bold = true))
         content.addView(label(
             "${channels.size} canale încărcate · AMPIPTV 1.0.0\n" +
                 "Cont: ${store.ownerEmail() ?: "—"}\nDevice ID: ${store.deviceId()}",
@@ -826,7 +840,7 @@ class MainActivity : AppCompatActivity() {
             val btn = bigButton(text, action)
             content.addView(btn, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(12) })
+            ).apply { bottomMargin = dp(5) })
         }
 
         settingButton("Reîmprospătează lista de pe server") {
@@ -1009,7 +1023,7 @@ class MainActivity : AppCompatActivity() {
             val btn = bigButton("") {}
             btn.layoutParams = RecyclerView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(8) }
+            ).apply { bottomMargin = dp(5) }
             return Holder(btn)
         }
 
@@ -1043,27 +1057,27 @@ class MainActivity : AppCompatActivity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setBackgroundResource(R.drawable.row_bg)
-                setPadding(dp(16), dp(12), dp(16), dp(12))
+                setPadding(dp(12), dp(7), dp(12), dp(7))
                 isFocusable = true
                 isFocusableInTouchMode = false
                 layoutParams = RecyclerView.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(8) }
+                ).apply { bottomMargin = dp(5) }
             }
             val logo = ImageView(this@MainActivity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(72), dp(48))
+                layoutParams = LinearLayout.LayoutParams(dp(60), dp(38))
                 scaleType = ImageView.ScaleType.FIT_CENTER
             }
             row.addView(logo)
             val texts = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                    .apply { marginStart = dp(18) }
+                    .apply { marginStart = dp(14) }
             }
-            texts.addView(label("", 20f, textMain, bold = true))
-            texts.addView(label("", 15f, textDim))
+            texts.addView(label("", 17f, textMain, bold = true))
+            texts.addView(label("", 13f, textDim))
             row.addView(texts)
-            row.addView(label("", 22f, accent))
+            row.addView(label("", 18f, accent))
             return Holder(row)
         }
 
