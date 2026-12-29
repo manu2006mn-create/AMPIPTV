@@ -32,6 +32,17 @@ jobs:
           printf '%s' '{"images":[{"filename":"logo-full.png","idiom":"universal","scale":"1x"}],"info":{"author":"xcode","version":1}}' > ios/AMPIPTV/Assets.xcassets/LogoFull.imageset/Contents.json
           ls -lh ios/AMPIPTV/Assets.xcassets/AppIcon.appiconset/icon-1024.png ios/AMPIPTV/Assets.xcassets/LogoFull.imageset/logo-full.png
 
+      - name: Automatic build number + version file for update notice
+        run: |
+          set -e
+          CODE=$(( ${{ github.run_number }} + 1000 ))
+          NAME=$(grep -o 'MARKETING_VERSION: "[^"]*"' ios/project.yml | head -1 | cut -d'"' -f2)
+          sed -i '' "s/CURRENT_PROJECT_VERSION: \"[0-9]*\"/CURRENT_PROJECT_VERSION: \"$CODE\"/" ios/project.yml
+          grep -n "MARKETING_VERSION\|CURRENT_PROJECT_VERSION" ios/project.yml
+          mkdir -p ios/dist
+          printf '{"versionCode": %s, "versionName": "%s"}\n' "$CODE" "$NAME" > ios/dist/version-ios.json
+          cat ios/dist/version-ios.json
+
       - name: Install XcodeGen
         run: brew install xcodegen
 
@@ -97,8 +108,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create ios-test ios/dist/AMPIPTV.ipa \
+          gh release create ios-test ios/dist/AMPIPTV.ipa ios/dist/version-ios.json \
             --title "AMPIPTV iOS test" \
             --notes "IPA nesemnat pentru test pe iPhone prin AltStore/SideStore. Activare prin e-mail, lista vine din panoul administratorului." \
             --prerelease \
-          || gh release upload ios-test ios/dist/AMPIPTV.ipa --clobber
+          || gh release upload ios-test ios/dist/AMPIPTV.ipa ios/dist/version-ios.json --clobber
