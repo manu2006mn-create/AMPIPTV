@@ -1,0 +1,78 @@
+name: AMPIPTV
+options:
+  bundleIdPrefix: com.ampiptv
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+
+targets:
+  AMPIPTV:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - AMPIPTV
+    info:
+      path: AMPIPTV/Info.plist
+      properties:
+        CFBundleDisplayName: AMPIPTV
+        UILaunchStoryboardName: ""
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        # Streamurile IPTV sunt adesea http, nu https: fără excepția ATS
+        # AVPlayer refuză canalele http. Necesar pentru un player IPTV.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        # Redare audio în fundal (ecran blocat / altă aplicație în față).
+        UIBackgroundModes:
+          - audio
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.ampiptv.app.ios
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: ""
+
+  AMPIPTVTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - AMPIPTVTests
+    dependencies:
+      - target: AMPIPTV
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.ampiptv.app.ios.tests
+        GENERATE_INFOPLIST_FILE: YES
+
+schemes:
+  AMPIPTV:
+    build:
+      targets:
+        AMPIPTV: all
+        AMPIPTVTests: [test]
+    test:
+      targets:
+        - AMPIPTVTests
+    run:
+      config: Debug
+    archive:
+      config: Release

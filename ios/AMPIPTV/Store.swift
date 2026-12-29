@@ -1,0 +1,138 @@
+import Foundation
+import Security
+
+/// Stocare locală: identitatea dispozitivului, e-mailul, aprobarea,
+/// favoritele și playlistul (fișier privat în Documents).
+/// Cheia dispozitivului stă în Keychain; restul în UserDefaults.
+/// URL-urile din playlist pot conține credențiale: nu se loghează niciodată.
+final class Store {
+    static let shared = Store()
+
+    private let defaults = UserDefaults.standard
+    private enum Keys {
+        static let deviceId = "device_id"
+        static let ownerEmail = "owner_email"
+        static let approved = "approved"
+        static let favorites = "favorites"
+    }
+    private let keychainService = "com.ampiptv.app.ios"
+    private let keychainAccount = "device_secret"
+
+    private var playlistURL: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("playlist.m3u")
+    }
+
+    // MARK: - Identitate dispozitiv
+
+    func deviceId() -> String {
+        if let id = defaults.string(forKey: Keys.deviceId),
+           UUID(uuidString: id) != nil {
+            return id
+        }
+        let id = UUID().uuidString.lowercased()
+        defaults.set(id, forKey: Keys.deviceId)
+        return id
+    }
+
+    func deviceSecret() -> String {
+        if let secret = keychainRead(), !secret.isEmpty {
+            return secret
+        }
+        var bytes = [UInt8](repeating: 0, count: 32)
+        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        let secret = bytes.map { String(format: "%02x", $0) }.joined()
+        keychainWrite(secret)
+        return secret
+    }
+
+    var ownerEmail: String? {
+        get { defaults.string(forKey: Keys.ownerEmail) }
+        set {
+            defaults.set(newValue?.trimmingCharacters(in: .whitespaces).lowercased(),
+                         forKey: Keys.ownerEmail)
+        }
+    }
+
+    /// Aprobarea confirmată de server, păstrată ca aplicația să pornească
+    /// direct în canale chiar dacă serverul nu răspunde momentan.
+    var isApprovedCached: Bool {
+        get { defaults.bool(forKey: Keys.approved) }
+        set { defaults.set(newValue, forKey: Keys.approved) }
+    }
+
+    /// Resetare completă a activării: identitate nouă, fără e-mail/listă.
+    func resetActivation() {
+        defaults.removeObject(forKey: Keys.deviceId)
+        defaults.removeObject(forKey: Keys.ownerEmail)
+        defaults.set(false, forKey: Keys.approved)
+        keychainDelete()
+        clearPlaylist()
+        _ = deviceId()
+        _ = deviceSecret()
+    }
+
+    // MARK: - Playlist
+
+    var hasPlaylist: Bool {
+        let size = (try? playlistURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? nil
+        return (size ?? 0) > 0
+    }
+
+    func readPlaylist() -> String? {
+        guard hasPlaylist else { return nil }
+        return try? String(contentsOf: playlistURL, encoding: .utf8)
+    }
+
+    func savePlaylist(_ content: String) {
+        try? content.write(to: playlistURL, atomically: true, encoding: .utf8)
+    }
+
+    func clearPlaylist() {
+        try? FileManager.default.removeItem(at: playlistURL)
+    }
+
+    // MARK: - Favorite
+
+    func favorites() -> Set<String> {
+        Set(defaults.stringArray(forKey: Keys.favorites) ?? [])
+    }
+
+    func setFavorite(_ key: String, _ favorite: Bool) {
+        var set = favorites()
+        if favorite { set.insert(key) } else { set.remove(key) }
+        defaults.set(Array(set), forKey: Keys.favorites)
+    }
+
+    // MARK: - Keychain
+
+    private func keychainQuery() -> [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: keychainAccount
+        ]
+    }
+
+    private func keychainRead() -> String? {
+        var query = keychainQuery()
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+              let data = item as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    private func keychainWrite(_ secret: String) {
+        keychainDelete()
+        var query = keychainQuery()
+        query[kSecValueData as String] = Data(secret.utf8)
+        query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        SecItemAdd(query as CFDictionary, nil)
+    }
+
+    private func keychainDelete() {
+        SecItemDelete(keychainQuery() as CFDictionary)
+    }
+}
