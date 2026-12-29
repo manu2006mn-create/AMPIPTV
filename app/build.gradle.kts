@@ -11,8 +11,8 @@ android {
         applicationId = "com.ampiptv.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "1.2.1"
     }
 
     // APK-uri separate pe arhitectură: mai mici la descărcare pe Fire TV

@@ -65,7 +65,7 @@ class MainActivity : AppCompatActivity() {
 
     private enum class Screen {
         ACTIVATION, WAITING, PAIRING,
-        HOME, CATALOG, GROUP, GUIDE, FAVORITES, SEARCH, SETTINGS, PLAYER
+        HOME, CATALOG, GROUP, GUIDE, FAVORITES, SEARCH, SETTINGS, PLAYER, BLOCKED
     }
 
     /** Secțiunea din meniul lateral, pentru indicatorul activ și Back. */
@@ -110,6 +110,14 @@ class MainActivity : AppCompatActivity() {
     /** Actualizare descărcată, în așteptarea permisiunii de instalare. */
     private var pendingUpdateApk: File? = null
     private var updateDialogShown = false
+    private var lastAccessCheckMs = 0L
+    /** Verificare periodică a abonamentului în timpul folosirii (15 min). */
+    private val accessCheckRunnable = object : Runnable {
+        override fun run() {
+            checkAccessInBackground()
+            main.postDelayed(this, ACCESS_CHECK_INTERVAL_MS)
+        }
+    }
     private var playerReturn: Screen = Screen.HOME
 
     /** Ascunde overlay-ul cu numele canalului după câteva secunde de redare. */
@@ -162,6 +170,8 @@ class MainActivity : AppCompatActivity() {
                 syncPlaylistInBackground()
                 loadEpgInBackground()
                 checkForUpdate(manual = false)
+                checkAccessInBackground()
+                main.postDelayed(accessCheckRunnable, ACCESS_CHECK_INTERVAL_MS)
             }
             else -> showWaiting(email, registerFirst = false)
         }
@@ -175,11 +185,19 @@ class MainActivity : AppCompatActivity() {
             pendingUpdateApk = null
             launchInstaller(apk)
         }
+        // Revenire în prim-plan: reverifică abonamentul (throttle 60s).
+        if (screen != Screen.BLOCKED && screen != Screen.ACTIVATION &&
+            store.ownerEmail() != null &&
+            System.currentTimeMillis() - lastAccessCheckMs > 60_000
+        ) {
+            checkAccessInBackground()
+        }
     }
 
     override fun onDestroy() {
         pairingGeneration++
         releasePlayer()
+        main.removeCallbacks(accessCheckRunnable)
         io.shutdownNow()
         epgIo.shutdownNow()
         super.onDestroy()
@@ -778,9 +796,10 @@ class MainActivity : AppCompatActivity() {
                         store.saveApproved(false)
                         main.post {
                             if (generation != pairingGeneration) return@post
-                            title.text = "Abonament inactiv sau expirat"
-                            status.text = "Dispozitivul e aprobat, dar abonamentul nu e activ. " +
-                                "Vorbește cu administratorul."
+                            title.text = "Abonament expirat"
+                            status.text = "Abonamentul a expirat sau este inactiv. " +
+                                "Contactează administratorul pentru reînnoire; " +
+                                "după reînnoire accesul revine automat."
                         }
                     } else {
                         store.saveApproved(true)
@@ -810,11 +829,11 @@ class MainActivity : AppCompatActivity() {
                     store.saveApproved(false)
                     main.post {
                         if (generation != pairingGeneration) return@post
-                        spinner.visibility = View.GONE
                         title.text = "Acces dezactivat"
-                        status.text = "Acest dispozitiv a fost dezactivat de administrator."
+                        status.text = "Acest dispozitiv a fost dezactivat de administrator. " +
+                            "Contactează administratorul; după reactivare accesul revine automat."
                     }
-                    return
+                    // Polling-ul continuă: la reactivare accesul revine singur.
                 }
                 is ActivationResult.Error -> main.post {
                     if (generation != pairingGeneration) return@post
@@ -877,8 +896,9 @@ class MainActivity : AppCompatActivity() {
                 store.saveApproved(false)
                 main.post {
                     if (generation != pairingGeneration) return@post
-                    title.text = "Abonament inactiv sau expirat"
-                    status.text = "Vorbește cu administratorul pentru reactivare."
+                    title.text = "Abonament expirat"
+                    status.text = "Abonamentul a expirat sau este inactiv. " +
+                        "Contactează administratorul pentru reînnoire."
                 }
                 false
             }
@@ -886,11 +906,11 @@ class MainActivity : AppCompatActivity() {
                 store.saveApproved(false)
                 main.post {
                     if (generation != pairingGeneration) return@post
-                    spinner.visibility = View.GONE
                     title.text = "Acces dezactivat"
-                    status.text = "Acest dispozitiv a fost dezactivat de administrator."
+                    status.text = "Acest dispozitiv a fost dezactivat de administrator. " +
+                        "Contactează administratorul."
                 }
-                true
+                false
             }
             is ActivationResult.Error -> {
                 main.post {
@@ -903,12 +923,138 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Verifică abonamentul pe server (pornire, periodic la 15 minute și
+     * la revenirea în prim-plan). La expirare/dezactivare blochează
+     * accesul; fără internet nu blochează (eroarea se ignoră).
+     */
+    private fun checkAccessInBackground() {
+        if (screen == Screen.BLOCKED || screen == Screen.ACTIVATION) return
+        if (store.ownerEmail().isNullOrBlank()) return
+        lastAccessCheckMs = System.currentTimeMillis()
+        io.execute {
+            when (val result = ActivationClient(store).status()) {
+                is ActivationResult.Active -> {
+                    if (!result.accessActive) {
+                        main.post {
+                            blockAccess(
+                                "Abonament expirat",
+                                "Abonamentul a expirat sau este inactiv. " +
+                                    "Contactează administratorul pentru reînnoire."
+                            )
+                        }
+                    }
+                }
+                ActivationResult.Revoked -> main.post {
+                    blockAccess(
+                        "Acces dezactivat",
+                        "Acest dispozitiv a fost dezactivat de administrator. " +
+                            "Contactează administratorul."
+                    )
+                }
+                else -> Unit // pending/eroare de rețea: nu blocăm din asta
+            }
+        }
+    }
+
+    /**
+     * Blochează accesul la expirare/dezactivare: oprește redarea
+     * (inclusiv mini-playerul), șterge lista cache locală și arată
+     * ecranul de blocare cu e-mail + Device ID. Polling-ul de pe ecran
+     * readuce accesul automat după reînnoirea din panou.
+     */
+    private fun blockAccess(titleText: String, message: String) {
+        if (screen == Screen.BLOCKED) return
+        releasePlayer()
+        store.clearPlaylist()
+        store.saveApproved(false)
+        channels = emptyList()
+        currentGroup = null
+        showBlocked(titleText, message)
+    }
+
+    private fun showBlocked(titleText: String, message: String) {
+        screen = Screen.BLOCKED
+        focusedChannel = null
+        val email = store.ownerEmail() ?: "—"
+        val generation = ++pairingGeneration
+
+        val root = rootLayout()
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(64), dp(48), dp(64), dp(48))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+        content.addView(logoView(44f))
+        val title = label(titleText, 30f, textMain, bold = true).apply {
+            setPadding(0, dp(32), 0, dp(10))
+            gravity = Gravity.CENTER
+        }
+        content.addView(title)
+        val status = label(
+            "$message\n\nDupă reînnoire, canalele revin automat aici, " +
+                "fără reinstalare.",
+            19f, textDim
+        ).apply { gravity = Gravity.CENTER }
+        content.addView(status)
+        val spinner = spinner(44).apply {
+            (layoutParams as LinearLayout.LayoutParams).topMargin = dp(28)
+        }
+        content.addView(spinner)
+        content.addView(label(
+            "Cont: $email\nDevice ID: ${store.deviceId()}",
+            16f, textDim
+        ).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(28), 0, dp(20))
+        })
+        val checkBtn = bigButton("Verifică acum") {
+            showBlocked(titleText, message)
+        }
+        content.addView(checkBtn, LinearLayout.LayoutParams(
+            dp(480), ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+        val changeBtn = bigButton("Schimbă e-mailul") { showActivation() }
+        content.addView(changeBtn, LinearLayout.LayoutParams(
+            dp(480), ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(14) })
+
+        root.addView(content)
+        setScreenContent(root)
+        checkBtn.requestFocus()
+
+        // Polling pe ecranul de blocare: reînnoirea din panou readuce
+        // lista automat (pollActivation descarcă playlistul la activ).
+        io.execute {
+            pollActivation(generation, email, registerFirst = false, title, status, spinner)
+        }
+    }
+
     /** Reîmprospătare tăcută a listei de pe server, la pornire. */
     private fun syncPlaylistInBackground() {
         io.execute {
             val client = ActivationClient(store)
             val status = client.status()
-            if (status is ActivationResult.Active && status.accessActive) {
+            if (status is ActivationResult.Active && !status.accessActive) {
+                main.post {
+                    blockAccess(
+                        "Abonament expirat",
+                        "Abonamentul a expirat sau este inactiv. " +
+                            "Contactează administratorul pentru reînnoire."
+                    )
+                }
+            } else if (status is ActivationResult.Revoked) {
+                main.post {
+                    blockAccess(
+                        "Acces dezactivat",
+                        "Acest dispozitiv a fost dezactivat de administrator. " +
+                            "Contactează administratorul."
+                    )
+                }
+            } else if (status is ActivationResult.Active && status.accessActive) {
                 val result = client.downloadPlaylist()
                 if (result is ActivationResult.Playlist) {
                     val parsed = M3uParser.parse(result.content)
@@ -1703,6 +1849,22 @@ class MainActivity : AppCompatActivity() {
                         main.post { toast("Administratorul nu a pus încă lista.") }
                     is ActivationResult.Error ->
                         main.post { toast(result.message) }
+                    is ActivationResult.Active ->
+                        main.post {
+                            blockAccess(
+                                "Abonament expirat",
+                                "Abonamentul a expirat sau este inactiv. " +
+                                    "Contactează administratorul pentru reînnoire."
+                            )
+                        }
+                    ActivationResult.Revoked ->
+                        main.post {
+                            blockAccess(
+                                "Acces dezactivat",
+                                "Acest dispozitiv a fost dezactivat de administrator. " +
+                                    "Contactează administratorul."
+                            )
+                        }
                     else ->
                         main.post { toast("Nu am putut actualiza lista. Verifică activarea.") }
                 }
@@ -2233,7 +2395,7 @@ class MainActivity : AppCompatActivity() {
                 Nav.SETTINGS -> showSettings()
             }
             Screen.CATALOG, Screen.GUIDE, Screen.FAVORITES, Screen.SEARCH, Screen.SETTINGS -> showHome()
-            Screen.ACTIVATION, Screen.WAITING, Screen.HOME -> super.onBackPressed()
+            Screen.ACTIVATION, Screen.WAITING, Screen.BLOCKED, Screen.HOME -> super.onBackPressed()
             Screen.PAIRING -> if (channels.isNotEmpty()) {
                 pairingGeneration++
                 showSettings()
@@ -2595,6 +2757,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     companion object {
+        private const val ACCESS_CHECK_INTERVAL_MS = 15L * 60 * 1000
         private val EMAIL_PATTERN = Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
     }
 }

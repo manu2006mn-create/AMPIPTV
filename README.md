@@ -27,6 +27,14 @@ landscape, navigare completă din telecomandă (D-pad, focus vizibil).
    aplicația arată clar mesajul. Adăugarea manuală a listei și codul TV/QR
    rămân doar opțiuni secundare în Setări, după aprobare — nu ocolesc
    activarea.
+7. **Expirare automată:** aplicația verifică abonamentul la pornire, la
+   fiecare 15 minute în timpul folosirii și la revenirea în prim-plan.
+   La expirare/dezactivare oprește redarea (inclusiv mini-playerul),
+   șterge lista cache locală și arată ecranul „Abonament expirat” cu
+   e-mailul și Device ID-ul, fără acces la canale. Serverul nu mai
+   servește playlistul după expirare. La reînnoirea din panou (durată
+   sau dată exactă de expirare, în secțiunea Clienți), accesul revine
+   automat prin polling pe ecranul de blocare, fără reinstalare.
 
 Serverul Cloudflare existent nu a trebuit modificat: înregistrarea cu
 e-mail, panoul administratorului, starea de aprobare/abonament, lista pusă
