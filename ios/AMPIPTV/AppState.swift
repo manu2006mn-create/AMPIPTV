@@ -237,7 +237,9 @@ final class AppState: ObservableObject {
     /// Pornește redarea și notează în istoric doar pornirea unui canal nou
     /// (reluarea din mini-player nu umflă contorul).
     func play(_ channel: Channel) {
-        if playback.play(channel) {
+        let isNew = playback.play(channel)
+        playback.setNowPlayingProgramme(nowProgramme(for: channel)?.title)
+        if isNew {
             watchHistory = store.recordWatch(channel.favoriteKey)
         }
     }

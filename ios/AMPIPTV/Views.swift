@@ -307,6 +307,12 @@ struct MainTabView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 10)
         }
+        .onReceive(NotificationCenter.default.publisher(
+            for: .ampRestorePictureInPicture)) { _ in
+            if let channel = app.playback.channel {
+                openPlayer(channel)
+            }
+        }
         .sheet(isPresented: $showAddPlaylist) {
             AddPlaylistView()
                 .environmentObject(app)

@@ -1,16 +1,29 @@
 import AVFoundation
 import AVKit
+import MediaPlayer
 import SwiftUI
+import UIKit
+
+extension Notification.Name {
+    /// PiP cere revenirea în interfața aplicației (butonul de extindere
+    /// din fereastra plutitoare): MainTabView redeschide ecranul canalului.
+    static let ampRestorePictureInPicture =
+        Notification.Name("ampRestorePictureInPicture")
+}
 
 /// Playerul partajat al aplicației. Ține un singur AVPlayer, folosit atât
 /// în ecranul de redare, cât și în mini-playerul de jos: la revenirea în
 /// listă redarea continuă, iar atingerea mini-playerului redeschide ecranul.
+/// Același player merge în fullscreen, Picture in Picture și fundal
+/// (ecran stins / altă aplicație în față), fără restart de stream.
 /// Antetele User-Agent/Referer din playlist (#EXTVLCOPT) se trimit ca în Android.
 @MainActor
-final class PlaybackController: ObservableObject {
+final class PlaybackController: NSObject, ObservableObject {
     @Published private(set) var channel: Channel?
     @Published private(set) var player: AVPlayer?
     @Published private(set) var isPlaying = false
+    @Published private(set) var isPictureInPictureActive = false
+    @Published private(set) var isPictureInPicturePossible = false
     /// Pistele din stream: subtitrări (legible) și audio (audible).
     @Published private(set) var subtitleTracks: [TrackInfo] = []
     @Published private(set) var audioTracks: [TrackInfo] = []
@@ -27,14 +40,40 @@ final class PlaybackController: ObservableObject {
     private var legibleOptions: [AVMediaSelectionOption] = []
     private var audibleOptions: [AVMediaSelectionOption] = []
 
+    /// Straturile video vii (inline, fullscreen, mini-player), în ordinea
+    /// apariției. PiP se leagă de ultimul strat vizibil.
+    private struct WeakLayer { weak var layer: AVPlayerLayer? }
+    private var layers: [WeakLayer] = []
+    private var pipController: AVPictureInPictureController?
+    private weak var pipLayer: AVPlayerLayer?
+    private var pipPossibleObservation: NSKeyValueObservation?
+    private var layerReadyObservation: NSKeyValueObservation?
+    private var playerStatusObservation: NSKeyValueObservation?
+    private var notificationTokens: [NSObjectProtocol] = []
+    private var backgroundFallbackTask: Task<Void, Never>?
+    /// În fundal fără PiP, straturile video se detașează de player ca
+    /// iOS să nu pună pauză: sunetul continuă, imaginea revine în față.
+    private var detachedForBackground = false
+    private var wasPlayingBeforeInterruption = false
+    private var nowPlayingProgramme: String?
+    private var artworkImage: UIImage?
+    private var artworkChannelKey: String?
+
+    override init() {
+        super.init()
+        configureAudioSession(activate: false)
+        setUpRemoteCommands()
+        setUpNotifications()
+    }
+
     /// Pornește canalul. Întoarce true doar dacă e o pornire nouă
     /// (pentru istoricul „Cele mai vizionate”); reluarea aceluiași canal
     /// din mini-player întoarce false.
     @discardableResult
     func play(_ newChannel: Channel) -> Bool {
-        if channel?.favoriteKey == newChannel.favoriteKey, let player {
-            player.play()
-            isPlaying = true
+        configureAudioSession(activate: true)
+        if channel?.favoriteKey == newChannel.favoriteKey, player != nil {
+            resume()
             return false
         }
         guard let url = URL(string: newChannel.url) else { return false }
@@ -50,11 +89,11 @@ final class PlaybackController: ObservableObject {
             options: headers.isEmpty
                 ? nil
                 : ["AVURLAssetHTTPHeaderFieldsKey": headers])
-        let avPlayer = AVPlayer(playerItem: AVPlayerItem(asset: asset))
-        player?.pause()
+        let item = AVPlayerItem(asset: asset)
         channel = newChannel
-        player = avPlayer
-        isPlaying = true
+        nowPlayingProgramme = nil
+        artworkImage = nil
+        artworkChannelKey = nil
         subtitleTracks = []
         audioTracks = []
         selectedSubtitleIndex = nil
@@ -63,27 +102,67 @@ final class PlaybackController: ObservableObject {
         audibleGroup = nil
         legibleOptions = []
         audibleOptions = []
-        avPlayer.play()
+        if let player {
+            // Aceeași instanță: PiP/fullscreen/mini rămân legate de ea,
+            // se schimbă doar streamul.
+            player.replaceCurrentItem(with: item)
+        } else {
+            let avPlayer = AVPlayer(playerItem: item)
+            avPlayer.automaticallyWaitsToMinimizeStalling = true
+            player = avPlayer
+            observePlayerStatus(avPlayer)
+        }
+        attachLayers()
+        resume()
+        refreshPictureInPicture()
+        loadArtwork(for: newChannel)
         Task { await refreshTracks() }
         return true
     }
 
+    func resume() {
+        guard let player, channel != nil else { return }
+        configureAudioSession(activate: true)
+        isPlaying = true
+        player.play()
+        updateNowPlaying()
+    }
+
+    func pause() {
+        player?.pause()
+        isPlaying = false
+        updateNowPlaying()
+    }
+
     func togglePlayPause() {
-        guard let player else { return }
-        if isPlaying {
-            player.pause()
-            isPlaying = false
-        } else {
-            player.play()
-            isPlaying = true
-        }
+        if isPlaying { pause() } else { resume() }
     }
 
     func stop() {
+        backgroundFallbackTask?.cancel()
+        backgroundFallbackTask = nil
+        if pipController?.isPictureInPictureActive == true {
+            pipController?.stopPictureInPicture()
+        }
+        pipController = nil
+        pipLayer = nil
+        isPictureInPictureActive = false
+        isPictureInPicturePossible = false
         player?.pause()
+        playerStatusObservation?.invalidate()
+        playerStatusObservation = nil
         player = nil
         channel = nil
         isPlaying = false
+        nowPlayingProgramme = nil
+        artworkImage = nil
+        artworkChannelKey = nil
+        detachedForBackground = false
+        for entry in layers { entry.layer?.player = nil }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        MPNowPlayingInfoCenter.default().playbackState = .stopped
+        try? AVAudioSession.sharedInstance()
+            .setActive(false, options: .notifyOthersOnDeactivation)
         subtitleTracks = []
         audioTracks = []
         selectedSubtitleIndex = nil
@@ -92,6 +171,15 @@ final class PlaybackController: ObservableObject {
         audibleGroup = nil
         legibleOptions = []
         audibleOptions = []
+    }
+
+    /// Programul curent din EPG, pentru ecranul de blocare.
+    func setNowPlayingProgramme(_ title: String?) {
+        let cleaned = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value = (cleaned?.isEmpty == false) ? cleaned : nil
+        guard value != nowPlayingProgramme else { return }
+        nowPlayingProgramme = value
+        updateNowPlaying()
     }
 
     /// Citește pistele de subtitrare/audio din streamul curent.
@@ -153,6 +241,309 @@ final class PlaybackController: ObservableObject {
         selectedAudioIndex = index
     }
 
+    // MARK: - Picture in Picture
+
+    /// Înregistrează un strat video viu (inline/fullscreen/mini-player).
+    func registerPlayerLayer(_ layer: AVPlayerLayer) {
+        layers.removeAll { $0.layer == nil || $0.layer === layer }
+        layers.append(WeakLayer(layer: layer))
+        layer.player = detachedForBackground ? nil : player
+        layerReadyObservation?.invalidate()
+        layerReadyObservation = layer.observe(\.isReadyForDisplay,
+                                              options: [.new]) { [weak self] _, _ in
+            Task { @MainActor in self?.refreshPictureInPicture() }
+        }
+        refreshPictureInPicture()
+    }
+
+    func unregisterPlayerLayer(_ layer: AVPlayerLayer) {
+        layers.removeAll { $0.layer == nil || $0.layer === layer }
+        if pipLayer === layer, !isPictureInPictureActive {
+            pipController = nil
+            pipLayer = nil
+            isPictureInPicturePossible = false
+        }
+        refreshPictureInPicture()
+    }
+
+    /// (Re)leagă PiP de stratul vizibil curent. Pornirea automată la
+    /// ieșirea din aplicație e activată, ca la YouTube.
+    func refreshPictureInPicture() {
+        guard AVPictureInPictureController.isPictureInPictureSupported(),
+              player != nil, channel != nil else {
+            if !isPictureInPictureActive {
+                pipController = nil
+                pipLayer = nil
+                isPictureInPicturePossible = false
+            }
+            return
+        }
+        guard let layer = activePlayerLayer() else {
+            if !isPictureInPictureActive {
+                pipController = nil
+                pipLayer = nil
+                isPictureInPicturePossible = false
+            }
+            return
+        }
+        if let pipController, pipLayer === layer {
+            pipController.canStartPictureInPictureAutomaticallyFromInline = true
+            pipController.requiresLinearPlayback = channel?.section == .live
+            if isPictureInPicturePossible
+                != pipController.isPictureInPicturePossible {
+                isPictureInPicturePossible =
+                    pipController.isPictureInPicturePossible
+            }
+            return
+        }
+        // Nu înlocuim controllerul cât PiP rulează: fereastra plutitoare
+        // ține stratul ei; la închidere se reatașează fără restart.
+        guard !isPictureInPictureActive else { return }
+        guard let controller =
+            AVPictureInPictureController(playerLayer: layer) else {
+            isPictureInPicturePossible = false
+            return
+        }
+        controller.delegate = self
+        controller.canStartPictureInPictureAutomaticallyFromInline = true
+        controller.requiresLinearPlayback = channel?.section == .live
+        pipController = controller
+        pipLayer = layer
+        pipPossibleObservation?.invalidate()
+        pipPossibleObservation = controller.observe(
+            \.isPictureInPicturePossible, options: [.initial, .new]
+        ) { [weak self] controller, _ in
+            let possible = controller.isPictureInPicturePossible
+            Task { @MainActor in
+                if self?.isPictureInPicturePossible != possible {
+                    self?.isPictureInPicturePossible = possible
+                }
+            }
+        }
+    }
+
+    func startPictureInPicture() {
+        refreshPictureInPicture()
+        guard let pipController,
+              pipController.isPictureInPicturePossible,
+              !pipController.isPictureInPictureActive else { return }
+        pipController.startPictureInPicture()
+    }
+
+    func stopPictureInPicture() {
+        pipController?.stopPictureInPicture()
+    }
+
+    private func activePlayerLayer() -> AVPlayerLayer? {
+        layers.removeAll { $0.layer == nil }
+        return layers.reversed().compactMap(\.layer).first {
+            $0.player === player && $0.superlayer != nil
+                && $0.bounds.width > 1 && $0.bounds.height > 1
+        }
+    }
+
+    private func attachLayers() {
+        detachedForBackground = false
+        for entry in layers { entry.layer?.player = player }
+    }
+
+    /// Fundal fără PiP: detașăm imaginea, sunetul continuă.
+    private func detachLayersForBackgroundAudio() {
+        guard player != nil else { return }
+        detachedForBackground = true
+        for entry in layers { entry.layer?.player = nil }
+        if isPlaying {
+            configureAudioSession(activate: true)
+            player?.play()
+        }
+    }
+
+    // MARK: - Sesiune audio, fundal, întreruperi
+
+    private func configureAudioSession(activate: Bool) {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .moviePlayback)
+        if activate { try? session.setActive(true) }
+    }
+
+    private func observePlayerStatus(_ avPlayer: AVPlayer) {
+        playerStatusObservation?.invalidate()
+        playerStatusObservation = avPlayer.observe(
+            \.timeControlStatus, options: [.new]
+        ) { [weak self] player, _ in
+            let playing = player.timeControlStatus != .paused
+            Task { @MainActor in
+                guard let self, self.player === player,
+                      self.channel != nil else { return }
+                if self.isPlaying != playing {
+                    self.isPlaying = playing
+                    self.updateNowPlaying()
+                }
+            }
+        }
+    }
+
+    private func setUpNotifications() {
+        let center = NotificationCenter.default
+        notificationTokens.append(center.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: nil, queue: .main) { [weak self] note in
+            let info = note.userInfo
+            Task { @MainActor in self?.handleInterruption(info) }
+        })
+        notificationTokens.append(center.addObserver(
+            forName: AVAudioSession.routeChangeNotification,
+            object: nil, queue: .main) { [weak self] note in
+            let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey]
+                as? UInt).flatMap(AVAudioSession.RouteChangeReason.init(rawValue:))
+            Task { @MainActor in
+                // Căști scoase: pauză, ca aplicațiile de muzică.
+                if reason == .oldDeviceUnavailable { self?.pause() }
+            }
+        })
+        notificationTokens.append(center.addObserver(
+            forName: AVAudioSession.mediaServicesWereResetNotification,
+            object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.configureAudioSession(activate: self.isPlaying)
+                if self.isPlaying { self.player?.play() }
+                self.updateNowPlaying()
+            }
+        })
+        notificationTokens.append(center.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.appDidEnterBackground() }
+        })
+        notificationTokens.append(center.addObserver(
+            forName: UIApplication.willEnterForegroundNotification,
+            object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.appWillEnterForeground() }
+        })
+    }
+
+    private func handleInterruption(_ info: [AnyHashable: Any]?) {
+        guard let raw = info?[AVAudioSessionInterruptionTypeKey] as? UInt,
+              let type = AVAudioSession.InterruptionType(rawValue: raw)
+        else { return }
+        switch type {
+        case .began:
+            // Apel telefonic & co.: sistemul pune pauză, reținem starea.
+            wasPlayingBeforeInterruption = isPlaying
+            isPlaying = false
+            updateNowPlaying()
+        case .ended:
+            let options = (info?[AVAudioSessionInterruptionOptionKey] as? UInt)
+                .map(AVAudioSession.InterruptionOptions.init(rawValue:)) ?? []
+            if wasPlayingBeforeInterruption, options.contains(.shouldResume) {
+                resume()
+            }
+            wasPlayingBeforeInterruption = false
+        @unknown default:
+            break
+        }
+    }
+
+    private func appDidEnterBackground() {
+        guard channel != nil, isPlaying else { return }
+        // PiP automat pornește singur dacă e posibil. Dacă după o
+        // secundă nu rulează (PiP oprit din Setările iOS sau strat
+        // nevizibil, ex. mini-player fără video), trecem pe sunet în
+        // fundal: detașăm imaginea și reluăm redarea audio.
+        backgroundFallbackTask?.cancel()
+        backgroundFallbackTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            guard let self, !Task.isCancelled,
+                  UIApplication.shared.applicationState == .background,
+                  self.isPlaying,
+                  !self.isPictureInPictureActive else { return }
+            self.detachLayersForBackgroundAudio()
+            self.updateNowPlaying()
+        }
+    }
+
+    private func appWillEnterForeground() {
+        backgroundFallbackTask?.cancel()
+        backgroundFallbackTask = nil
+        guard channel != nil else { return }
+        if !isPictureInPictureActive {
+            attachLayers()
+            refreshPictureInPicture()
+        }
+        updateNowPlaying()
+    }
+
+    // MARK: - Ecran de blocare / centru de control
+
+    private func setUpRemoteCommands() {
+        let commands = MPRemoteCommandCenter.shared()
+        commands.playCommand.isEnabled = true
+        commands.pauseCommand.isEnabled = true
+        commands.togglePlayPauseCommand.isEnabled = true
+        commands.stopCommand.isEnabled = true
+        commands.nextTrackCommand.isEnabled = false
+        commands.previousTrackCommand.isEnabled = false
+        commands.seekForwardCommand.isEnabled = false
+        commands.seekBackwardCommand.isEnabled = false
+        commands.changePlaybackPositionCommand.isEnabled = false
+        commands.playCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.resume() }
+            return .success
+        }
+        commands.pauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.pause() }
+            return .success
+        }
+        commands.togglePlayPauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.togglePlayPause() }
+            return .success
+        }
+        commands.stopCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.stop() }
+            return .success
+        }
+    }
+
+    private func updateNowPlaying() {
+        guard let channel else {
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            return
+        }
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: channel.name,
+            MPMediaItemPropertyArtist: nowPlayingProgramme ?? channel.group,
+            MPMediaItemPropertyAlbumTitle: "AMPIPTV",
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyIsLiveStream: channel.section == .live,
+        ]
+        if let artworkImage {
+            let image = artworkImage
+            info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(
+                boundsSize: CGSize(width: 300, height: 300)) { _ in image }
+        }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        MPNowPlayingInfoCenter.default().playbackState =
+            isPlaying ? .playing : .paused
+    }
+
+    private func loadArtwork(for channel: Channel) {
+        guard let logo = channel.logo, let url = URL(string: logo) else {
+            return
+        }
+        let key = channel.favoriteKey
+        Task { [weak self] in
+            guard let (data, _) = try? await URLSession.shared.data(from: url),
+                  let image = UIImage(data: data) else { return }
+            await MainActor.run {
+                guard let self, self.channel?.favoriteKey == key else { return }
+                self.artworkImage = image
+                self.artworkChannelKey = key
+                self.updateNowPlaying()
+            }
+        }
+    }
+
     private static func trackLabel(_ option: AVMediaSelectionOption,
                                    fallback: String) -> String {
         let name = option.displayName.trimmingCharacters(in: .whitespaces)
@@ -165,16 +556,82 @@ final class PlaybackController: ObservableObject {
     }
 }
 
+extension PlaybackController: AVPictureInPictureControllerDelegate {
+    nonisolated func pictureInPictureControllerWillStartPictureInPicture(
+        _ pictureInPictureController: AVPictureInPictureController) {
+        Task { @MainActor in self.isPictureInPictureActive = true }
+    }
+
+    nonisolated func pictureInPictureControllerDidStartPictureInPicture(
+        _ pictureInPictureController: AVPictureInPictureController) {
+        Task { @MainActor in
+            self.isPictureInPictureActive = true
+            self.updateNowPlaying()
+        }
+    }
+
+    nonisolated func pictureInPictureController(
+        _ pictureInPictureController: AVPictureInPictureController,
+        failedToStartPictureInPictureWithError error: Error) {
+        Task { @MainActor in
+            self.isPictureInPictureActive = false
+            // PiP nu a pornit, dar sunetul trebuie să continue în fundal.
+            if UIApplication.shared.applicationState == .background,
+               self.isPlaying {
+                self.detachLayersForBackgroundAudio()
+            }
+            self.updateNowPlaying()
+        }
+    }
+
+    nonisolated func pictureInPictureControllerDidStopPictureInPicture(
+        _ pictureInPictureController: AVPictureInPictureController) {
+        Task { @MainActor in
+            self.isPictureInPictureActive = false
+            if UIApplication.shared.applicationState == .background {
+                // Ecran stins cu PiP deschis: rămâne sunetul.
+                if self.isPlaying { self.detachLayersForBackgroundAudio() }
+            } else {
+                self.attachLayers()
+                self.refreshPictureInPicture()
+            }
+            self.updateNowPlaying()
+        }
+    }
+
+    nonisolated func pictureInPictureController(
+        _ pictureInPictureController: AVPictureInPictureController,
+        restoreUserInterfaceForPictureInPictureStopWithCompletionHandler
+            completionHandler: @escaping (Bool) -> Void) {
+        Task { @MainActor in
+            NotificationCenter.default.post(
+                name: .ampRestorePictureInPicture, object: nil)
+            completionHandler(true)
+        }
+    }
+}
+
 /// Strat video propriu (AVPlayerLayer), fără controalele native ale
 /// VideoPlayer din SwiftUI: gesturile (tap / dublu-tap fullscreen) sunt
 /// ale noastre. Primește aceeași instanță AVPlayer din PlaybackController,
 /// deci trecerea inline <-> fullscreen nu repornește streamul.
 struct PlayerLayerView: UIViewRepresentable {
     let player: AVPlayer
+    let playback: PlaybackController
 
     final class LayerView: UIView {
         override class var layerClass: AnyClass { AVPlayerLayer.self }
         var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+    }
+
+    final class Coordinator {
+        weak var playback: PlaybackController?
+    }
+
+    func makeCoordinator() -> Coordinator {
+        let coordinator = Coordinator()
+        coordinator.playback = playback
+        return coordinator
     }
 
     func makeUIView(context: Context) -> LayerView {
@@ -182,13 +639,23 @@ struct PlayerLayerView: UIViewRepresentable {
         view.backgroundColor = .black
         view.playerLayer.videoGravity = .resizeAspect
         view.playerLayer.player = player
+        playback.registerPlayerLayer(view.playerLayer)
         return view
     }
 
     func updateUIView(_ uiView: LayerView, context: Context) {
-        if uiView.playerLayer.player !== player {
+        context.coordinator.playback = playback
+        if uiView.playerLayer.player !== player,
+           !playback.isPictureInPictureActive {
             uiView.playerLayer.player = player
         }
+        // După layout stratul are dimensiuni: PiP devine posibil.
+        playback.refreshPictureInPicture()
+    }
+
+    static func dismantleUIView(_ uiView: LayerView,
+                                coordinator: Coordinator) {
+        coordinator.playback?.unregisterPlayerLayer(uiView.playerLayer)
     }
 }
 
@@ -317,7 +784,13 @@ struct PlayerView: View {
         .toolbarColorScheme(.dark, for: .navigationBar)
         .onAppear {
             app.play(channel)
+            playback.setNowPlayingProgramme(
+                app.epg?.nowProgramme(for: channel)?.title)
             showOverlayTemporarily()
+        }
+        .onChange(of: overlayProgrammeText) { _ in
+            playback.setNowPlayingProgramme(
+                app.epg?.nowProgramme(for: channel)?.title)
         }
         .onChange(of: playback.channel?.favoriteKey) { _ in
             // Canal nou (schimbare din listă/mini-player): arată overlay-ul.
@@ -391,7 +864,7 @@ struct PlayerView: View {
                 .fill(Color.black)
             if let player = playback.player,
                playback.channel?.favoriteKey == channel.favoriteKey {
-                PlayerLayerView(player: player)
+                PlayerLayerView(player: player, playback: playback)
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             } else if playback.channel == nil {
                 // Redare oprită (sau URL invalid): buton de repornire,
@@ -450,6 +923,25 @@ struct PlayerView: View {
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .stroke(Theme.silverBorder, lineWidth: 1))
+        .overlay(alignment: .bottomLeading) {
+            if playback.player != nil,
+               playback.channel?.favoriteKey == channel.favoriteKey,
+               playback.isPictureInPicturePossible {
+                Button {
+                    playback.startPictureInPicture()
+                } label: {
+                    Image(systemName: "pip.enter")
+                        .font(.headline)
+                        .foregroundStyle(Theme.textPrimary)
+                        .frame(width: 44, height: 44)
+                        .background(Circle().fill(Theme.background.opacity(0.72)))
+                        .overlay(Circle().stroke(Theme.silverBorder, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .padding(10)
+                .accessibilityLabel("Fereastră mică (Picture in Picture)")
+            }
+        }
         .overlay(alignment: .bottomTrailing) {
             if playback.player != nil,
                playback.channel?.favoriteKey == channel.favoriteKey {
@@ -622,7 +1114,7 @@ struct FullscreenPlayerView: View {
         ZStack {
             Color.black.ignoresSafeArea()
             if let player = playback.player {
-                PlayerLayerView(player: player)
+                PlayerLayerView(player: player, playback: playback)
                     .ignoresSafeArea()
             }
             if showControls {
@@ -694,6 +1186,12 @@ struct FullscreenPlayerView: View {
                         showSubtitlePicker = true
                     }
                 }
+                if playback.isPictureInPicturePossible {
+                    controlButton("pip.enter",
+                                  label: "Fereastră mică (Picture in Picture)") {
+                        playback.startPictureInPicture()
+                    }
+                }
                 Spacer(minLength: 0)
             }
         }
@@ -740,7 +1238,19 @@ struct MiniPlayerView: View {
                     onOpen(channel)
                 } label: {
                     HStack(spacing: 12) {
-                        ChannelLogo(channel: channel, size: 44)
+                        if let player = playback.player {
+                            PlayerLayerView(player: player,
+                                            playback: playback)
+                                .frame(width: 76, height: 46)
+                                .clipShape(RoundedRectangle(
+                                    cornerRadius: 10, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(
+                                        cornerRadius: 10, style: .continuous)
+                                        .stroke(Theme.silverBorder, lineWidth: 1))
+                        } else {
+                            ChannelLogo(channel: channel, size: 44)
+                        }
                         VStack(alignment: .leading, spacing: 2) {
                             Text(channel.name)
                                 .font(.subheadline.weight(.semibold))
@@ -758,6 +1268,19 @@ struct MiniPlayerView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+
+                if playback.isPictureInPicturePossible {
+                    Button {
+                        playback.startPictureInPicture()
+                    } label: {
+                        Image(systemName: "pip.enter")
+                            .font(.title3)
+                            .foregroundStyle(Theme.silver)
+                            .frame(width: 36, height: 36)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Fereastră mică (Picture in Picture)")
+                }
 
                 Button {
                     playback.togglePlayPause()

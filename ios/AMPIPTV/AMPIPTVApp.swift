@@ -39,9 +39,11 @@ struct AMPIPTVApp: App {
     @StateObject private var appState = AppState()
 
     init() {
-        // Redare audio și în fundal / cu ecranul blocat (UIBackgroundModes: audio).
+        // Categorie de redare pentru fundal / ecran blocat
+        // (UIBackgroundModes: audio). Activarea se face la pornirea
+        // redării, în PlaybackController, ca să nu oprim altă muzică
+        // doar deschizând aplicația.
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
-        try? AVAudioSession.sharedInstance().setActive(true)
     }
 
     var body: some Scene {

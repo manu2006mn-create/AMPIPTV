@@ -54,6 +54,16 @@ aprobă și pune lista din panou, iar aplicația primește lista automat.
   împreună cu `ios/version-ios.json`, în același commit; aplicația
   citește întâi `version-ios.json` din release (workflow pregătit cu
   build automat), altfel fișierul din repo
+- Redare în fundal ca la YouTube: ieșirea din aplicație în timpul
+  redării pornește automat Picture in Picture (fereastră mică
+  plutitoare, buton PiP în player, fullscreen și mini-player);
+  cu ecranul stins sau PiP oprit din Setările iOS, sunetul continuă
+  în fundal. Ecranul de blocare / centrul de control arată canalul,
+  programul curent și logo-ul, cu play/pauză. Apelurile telefonice
+  pun pauză și redarea reia singură după, dacă iOS permite.
+  Verificare: pornește un canal, apasă butonul PiP sau ieși din
+  aplicație (fereastra mică trebuie să rămână), stinge ecranul
+  (sunetul continuă), răspunde la un mesaj (video-ul rămâne mic).
 - Setări: cont + Device ID, reîmprospătare listă de pe server,
   schimbare e-mail, resetare activare
 - Mesaje clare: abonament inactiv/expirat, dispozitiv dezactivat,
