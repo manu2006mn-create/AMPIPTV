@@ -1,6 +1,10 @@
 package com.ampiptv.app
 
+import android.content.Intent
 import android.content.res.ColorStateList
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Bundle
@@ -27,13 +31,21 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.FileProvider
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.Executors
 
 /**
@@ -53,15 +65,25 @@ class MainActivity : AppCompatActivity() {
 
     private enum class Screen {
         ACTIVATION, WAITING, PAIRING,
-        HOME, CATALOG, GROUP, FAVORITES, SEARCH, SETTINGS, PLAYER
+        HOME, CATALOG, GROUP, GUIDE, FAVORITES, SEARCH, SETTINGS, PLAYER
     }
 
     /** Secțiunea din meniul lateral, pentru indicatorul activ și Back. */
-    private enum class Nav { HOME, CATALOG, FAVORITES, SEARCH, SETTINGS }
+    private enum class Nav { HOME, CATALOG, GUIDE, FAVORITES, SEARCH, SETTINGS }
 
     private lateinit var store: Store
     private val io = Executors.newSingleThreadExecutor()
+    /** Fir separat pentru EPG: descărcarea/parsarea ghidului nu blochează activarea. */
+    private val epgIo = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
+
+    // ---------- EPG (ghid TV XMLTV real) ----------
+    @Volatile private var epg: EpgIndex? = null
+    @Volatile private var epgStatus: String = "Ghidul TV se încarcă…"
+    @Volatile private var epgLoading = false
+    /** Adaptorul listei vizibile, reîmprospătat când sosește ghidul. */
+    private var visibleAdapter: RecyclerView.Adapter<*>? = null
+    private var guideStatusView: TextView? = null
 
     private var screen: Screen = Screen.ACTIVATION
     private var channels: List<Channel> = emptyList()
@@ -75,7 +97,19 @@ class MainActivity : AppCompatActivity() {
     private var playerList: List<Channel> = emptyList()
     private var playerIndex: Int = 0
     private var playerTitle: TextView? = null
+    private var playerProgramme: TextView? = null
     private var playerOverlay: View? = null
+    private var programmePanel: View? = null
+    private var playerFrame: FrameLayout? = null
+    // Mini-player: aceeași instanță ExoPlayer, mutată între fullscreen și
+    // bara mică de jos; redarea continuă la Back în listă.
+    private var fullPlayerView: PlayerView? = null
+    private var miniPlayerView: PlayerView? = null
+    private var miniChannel: Channel? = null
+    private var miniPlayPauseButton: Button? = null
+    /** Actualizare descărcată, în așteptarea permisiunii de instalare. */
+    private var pendingUpdateApk: File? = null
+    private var updateDialogShown = false
     private var playerReturn: Screen = Screen.HOME
 
     /** Ascunde overlay-ul cu numele canalului după câteva secunde de redare. */
@@ -126,8 +160,20 @@ class MainActivity : AppCompatActivity() {
             store.isApprovedCached() && channels.isNotEmpty() -> {
                 showHome()
                 syncPlaylistInBackground()
+                loadEpgInBackground()
+                checkForUpdate(manual = false)
             }
             else -> showWaiting(email, registerFirst = false)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Revenire din setările de permisiune: continuă instalarea.
+        val apk = pendingUpdateApk
+        if (apk != null && canInstallPackages()) {
+            pendingUpdateApk = null
+            launchInstaller(apk)
         }
     }
 
@@ -135,6 +181,7 @@ class MainActivity : AppCompatActivity() {
         pairingGeneration++
         releasePlayer()
         io.shutdownNow()
+        epgIo.shutdownNow()
         super.onDestroy()
     }
 
@@ -337,6 +384,259 @@ class MainActivity : AppCompatActivity() {
         return nowFavorite
     }
 
+    // ---------- EPG: încărcare, cache, afișare ----------
+    /**
+     * Încarcă ghidul TV în fundal: întâi cache-ul local (afișare rapidă),
+     * apoi descărcare dacă lipsește, e mai vechi de ~6 ore, sursa s-a
+     * schimbat sau [force]. Sursa: url-tvg din playlist, altfel ghidul
+     * public pentru România (vezi Epg.kt). Fără ghid, rândurile spun
+     * onest „Program indisponibil”.
+     */
+    private fun loadEpgInBackground(force: Boolean = false) {
+        if (epgLoading && !force) return
+        epgLoading = true
+        epgIo.execute {
+            try {
+                val sources = Epg.sourcesFor(store.readPlaylist())
+                val cachedSource = store.epgSourceUrl()
+                val cacheAge = System.currentTimeMillis() - store.epgFetchedAt()
+                val cacheUsable = cachedSource != null && cachedSource in sources
+                if (epg == null && cacheUsable) {
+                    store.readEpgCache()?.let { xml ->
+                        val index = Epg.parse(String(xml, Charsets.UTF_8))
+                        if (index.programmeCount > 0) {
+                            epg = index
+                            epgStatus = epgStatusText(index, cachedSource)
+                            main.post { refreshEpgViews() }
+                        }
+                    }
+                }
+                val fresh = cacheUsable && cacheAge in 0 until Epg.MAX_AGE_MS
+                if (!force && fresh && epg != null) return@execute
+
+                var lastError: Exception? = null
+                for (source in sources) {
+                    try {
+                        val xml = Epg.downloadXml(source)
+                        val index = Epg.parse(String(xml, Charsets.UTF_8))
+                        if (index.programmeCount == 0) {
+                            lastError = IllegalStateException("ghid gol")
+                            continue
+                        }
+                        store.saveEpgCache(xml, source)
+                        epg = index
+                        epgStatus = epgStatusText(index, source)
+                        main.post { refreshEpgViews() }
+                        return@execute
+                    } catch (e: Exception) {
+                        lastError = e
+                    }
+                }
+                if (epg == null) {
+                    epgStatus = "Ghidul TV nu a putut fi descărcat. " +
+                        "Verifică internetul; canalele merg în continuare."
+                    main.post { refreshEpgViews() }
+                }
+                lastError?.let { /* detaliile nu se loghează: sursa poate fi din playlist */ }
+            } finally {
+                epgLoading = false
+            }
+        }
+    }
+
+    private fun epgStatusText(index: EpgIndex, source: String?): String {
+        val fetched = store.epgFetchedAt()
+        val whenText = if (fetched > 0) {
+            " · actualizat ${formatTime(fetched)}"
+        } else ""
+        return "Sursa: ${source?.let { Epg.sourceName(it) } ?: "—"}" +
+            " · ${index.channelCount} canale în ghid$whenText"
+    }
+
+    private fun refreshEpgViews() {
+        guideStatusView?.text = epgStatus
+        visibleAdapter?.notifyDataSetChanged()
+        if (screen == Screen.PLAYER) updatePlayerProgramme()
+    }
+
+    private fun formatTime(ms: Long): String =
+        SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(ms))
+
+    private fun formatDayTime(ms: Long): String =
+        SimpleDateFormat("EEE HH:mm", Locale("ro")).format(Date(ms))
+
+    /** Subtitlul unui rând de canal: programul curent real, dacă există. */
+    private fun epgSubtitle(channel: Channel, fallback: String): String {
+        if (channel.section != Section.LIVE) return fallback
+        val now = epg?.nowProgramme(channel) ?: return "Program indisponibil"
+        return "▶ ${now.title} · până la ${formatTime(now.stopMs)}"
+    }
+
+    // ---------- actualizare din aplicație ----------
+    private fun installedVersionCode(): Int = try {
+        val info = packageManager.getPackageInfo(packageName, 0)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.longVersionCode.toInt()
+        } else {
+            @Suppress("DEPRECATION") info.versionCode
+        }
+    } catch (_: Exception) { 0 }
+
+    private fun installedVersionName(): String = try {
+        packageManager.getPackageInfo(packageName, 0).versionName ?: "?"
+    } catch (_: Exception) { "?" }
+
+    /**
+     * Verifică dacă există un build mai nou pe GitHub. La pornire e tăcut
+     * (dialog doar dacă e ceva nou și nu a fost amânat recent); manual,
+     * din Setări, spune și dacă ești la zi. Fără forțare.
+     */
+    private fun checkForUpdate(manual: Boolean) {
+        if (!manual) {
+            val snoozed = store.updateSnoozedAt()
+            if (System.currentTimeMillis() - snoozed < 24L * 60 * 60 * 1000) return
+        }
+        if (manual) toast("Verific actualizările…")
+        io.execute {
+            val remote = try { UpdateChecker.fetchRemoteVersion() } catch (_: Exception) { null }
+            main.post {
+                when {
+                    remote == null -> if (manual) {
+                        toast("Nu am putut verifica actualizările. Verifică internetul.")
+                    }
+                    UpdateChecker.isNewer(remote, installedVersionCode()) -> {
+                        if (!updateDialogShown && screen != Screen.PLAYER) {
+                            showUpdateDialog(remote)
+                        }
+                    }
+                    manual -> toast(
+                        "Ești la zi: AMPIPTV ${installedVersionName()} " +
+                            "este cea mai nouă versiune."
+                    )
+                }
+            }
+        }
+    }
+
+    private fun showUpdateDialog(remote: UpdateChecker.RemoteVersion) {
+        updateDialogShown = true
+        AlertDialog.Builder(this)
+            .setTitle("Actualizare disponibilă")
+            .setMessage(
+                "Există o versiune nouă AMPIPTV ${remote.versionName} " +
+                    "(acum ai ${installedVersionName()}).\n\n" +
+                    "Apasă „Actualizează” ca să descarc și să pornesc instalarea. " +
+                    "Dacă Android refuză instalarea peste versiunea veche " +
+                    "(semnătură diferită între build-uri de test), dezinstalează " +
+                    "întâi versiunea veche, apoi instalează din nou."
+            )
+            .setPositiveButton("Actualizează") { _, _ ->
+                updateDialogShown = false
+                downloadAndInstallUpdate()
+            }
+            .setNegativeButton("Mai târziu") { _, _ ->
+                updateDialogShown = false
+                store.snoozeUpdate()
+            }
+            .setOnCancelListener {
+                updateDialogShown = false
+                store.snoozeUpdate()
+            }
+            .show()
+    }
+
+    private fun canInstallPackages(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+            packageManager.canRequestPackageInstalls()
+
+    private fun downloadAndInstallUpdate() {
+        val target = File(File(cacheDir, "updates"), UpdateChecker.APK_FILE_NAME)
+        val progress = ProgressBar(
+            this, null, android.R.attr.progressBarStyleHorizontal
+        ).apply {
+            max = 100
+            progress = 0
+            isIndeterminate = true
+            progressTintList = ColorStateList.valueOf(accent)
+            setPadding(dp(24), dp(16), dp(24), dp(8))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Descarc actualizarea…")
+            .setView(progress)
+            .setCancelable(false)
+            .show()
+        io.execute {
+            try {
+                UpdateChecker.downloadApk(target) { percent ->
+                    main.post {
+                        if (percent >= 0) {
+                            progress.isIndeterminate = false
+                            progress.progress = percent
+                        }
+                    }
+                }
+                main.post {
+                    dialog.dismiss()
+                    if (canInstallPackages()) {
+                        launchInstaller(target)
+                    } else {
+                        pendingUpdateApk = target
+                        showInstallPermissionDialog()
+                    }
+                }
+            } catch (_: Exception) {
+                main.post {
+                    dialog.dismiss()
+                    toast("Descărcarea actualizării a eșuat. Verifică internetul și încearcă din nou din Setări.")
+                }
+            }
+        }
+    }
+
+    /** Îndrumare clară pentru permisiunea „instalare din surse necunoscute”. */
+    private fun showInstallPermissionDialog() {
+        AlertDialog.Builder(this)
+            .setTitle("Permisiune de instalare")
+            .setMessage(
+                "Actualizarea e descărcată, dar Android cere permisiunea ca " +
+                    "AMPIPTV să instaleze aplicații.\n\n" +
+                    "Apasă „Deschide setările”, activează „Permite din această " +
+                    "sursă” pentru AMPIPTV, apoi revino aici: instalarea pornește " +
+                    "automat. Dacă nu pornește, apasă din nou „Verifică " +
+                    "actualizări” în Setări."
+            )
+            .setPositiveButton("Deschide setările") { _, _ ->
+                try {
+                    startActivity(
+                        Intent(
+                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:$packageName")
+                        )
+                    )
+                } catch (_: Exception) {
+                    toast("Deschide manual: Setări → Aplicații → AMPIPTV → Instalare din surse necunoscute.")
+                }
+            }
+            .setNegativeButton("Mai târziu", null)
+            .show()
+    }
+
+    private fun launchInstaller(apk: File) {
+        try {
+            val uri = FileProvider.getUriForFile(
+                this, "$packageName.fileprovider", apk
+            )
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+        } catch (_: Exception) {
+            toast("Nu am putut porni instalatorul. Descarcă APK-ul din release-ul GitHub și instalează-l cu Downloader.")
+        }
+    }
+
     // ---------- activare cu e-mail + aprobare din panou (neschimbat) ----------
     private fun showActivation() {
         screen = Screen.ACTIVATION
@@ -393,7 +693,7 @@ class MainActivity : AppCompatActivity() {
         })
 
         root.addView(content)
-        setContentView(root)
+        setScreenContent(root)
         emailInput.requestFocus()
     }
 
@@ -448,7 +748,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         root.addView(content)
-        setContentView(root)
+        setScreenContent(root)
         checkBtn.requestFocus()
 
         io.execute { pollActivation(generation, email, registerFirst, title, status, spinner) }
@@ -559,6 +859,7 @@ class MainActivity : AppCompatActivity() {
                         favorites = store.favorites()
                         toast("Listă încărcată: ${parsed.size} canale")
                         showHome()
+                        loadEpgInBackground()
                     }
                     true
                 }
@@ -615,6 +916,7 @@ class MainActivity : AppCompatActivity() {
                         store.savePlaylist(result.content, null)
                         main.post {
                             channels = parsed
+                            loadEpgInBackground()
                             if (screen == Screen.HOME) showHome()
                             else if (screen == Screen.CATALOG) showCatalog()
                         }
@@ -698,7 +1000,7 @@ class MainActivity : AppCompatActivity() {
 
         root.addView(left)
         root.addView(right)
-        setContentView(root)
+        setScreenContent(root)
         manualBtn.requestFocus()
 
         startPairing(generation, codeView, qrView, status, spinner)
@@ -830,11 +1132,112 @@ class MainActivity : AppCompatActivity() {
                 favorites = store.favorites()
                 toast("Listă încărcată: ${parsed.size} canale")
                 showHome()
+                loadEpgInBackground()
             }
         } catch (_: Exception) {
             main.post {
                 toast("Nu am putut descărca lista. Verifică linkul și internetul.")
             }
+        }
+    }
+
+    /**
+     * Afișează un ecran cu listă; dacă mini-playerul redă, îl atașează jos
+     * (video mic + nume + play/pauză + închidere), fără să fure focusul:
+     * ajungi la el cu D-pad jos, după ultimul element din listă/meniu.
+     */
+    private fun setScreenContent(root: View) {
+        val channel = miniChannel
+        val exo = player
+        if (channel == null || exo == null || screen == Screen.PLAYER) {
+            setContentView(root)
+            return
+        }
+        val frame = FrameLayout(this).apply { setBackgroundColor(bg) }
+        root.setPadding(
+            root.paddingLeft, root.paddingTop, root.paddingRight, dp(104)
+        )
+        frame.addView(root, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+        frame.addView(buildMiniPlayerBar(channel, exo), FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(104),
+            Gravity.BOTTOM
+        ).apply { setMargins(dp(16), 0, dp(16), dp(10)) })
+        setContentView(frame)
+    }
+
+    private fun buildMiniPlayerBar(channel: Channel, exo: ExoPlayer): LinearLayout {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(panel)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+        }
+        val miniView = PlayerView(this).apply {
+            useController = false
+            layoutParams = LinearLayout.LayoutParams(dp(150), dp(84))
+            setBackgroundColor(Color.BLACK)
+        }
+        miniPlayerView = miniView
+        miniView.player = exo
+        bar.addView(miniView)
+
+        val texts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+            ).apply { marginStart = dp(14); marginEnd = dp(10) }
+        }
+        texts.addView(label(channel.name, 17f, textMain, bold = true, maxLines = 1))
+        texts.addView(label(
+            epgSubtitle(channel, channel.group), 13f, textDim, maxLines = 1
+        ))
+        bar.addView(texts)
+
+        fun miniButton(text: String, action: () -> Unit): Button =
+            bigButton(text, onClick = action).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginStart = dp(8) }
+            }
+        bar.addView(miniButton("Deschide") {
+            play(playerList, playerIndex, playerReturn)
+        })
+        val playPause = miniButton(if (exo.playWhenReady) "Pauză" else "Redă") {
+            toggleMiniPlayPause()
+        }
+        miniPlayPauseButton = playPause
+        bar.addView(playPause)
+        bar.addView(miniButton("Închide") { closeMiniPlayer() })
+        return bar
+    }
+
+    private fun toggleMiniPlayPause() {
+        val exo = player ?: return
+        exo.playWhenReady = !exo.playWhenReady
+        miniPlayPauseButton?.text = if (exo.playWhenReady) "Pauză" else "Redă"
+    }
+
+    /** Închide mini-playerul: oprește redarea și eliberează ExoPlayer-ul. */
+    private fun closeMiniPlayer() {
+        releasePlayer()
+        refreshCurrentScreen()
+    }
+
+    private fun refreshCurrentScreen() {
+        when (screen) {
+            Screen.HOME -> showHome()
+            Screen.CATALOG -> showCatalog()
+            Screen.GUIDE -> showGuide()
+            Screen.FAVORITES -> showFavorites()
+            Screen.SEARCH -> showSearch()
+            Screen.SETTINGS -> showSettings()
+            Screen.GROUP -> {
+                val group = currentGroup
+                if (group != null) showGroup(group, groupReturnNav) else showHome()
+            }
+            else -> showHome()
         }
     }
 
@@ -853,6 +1256,7 @@ class MainActivity : AppCompatActivity() {
         val items = listOf(
             Triple(Nav.HOME, "Acasă", R.drawable.ic_home),
             Triple(Nav.CATALOG, "Catalog", R.drawable.ic_catalog),
+            Triple(Nav.GUIDE, "Ghid TV", R.drawable.ic_guide),
             Triple(Nav.FAVORITES, "Favorite", R.drawable.ic_favorite),
             Triple(Nav.SEARCH, "Căutare", R.drawable.ic_search),
             Triple(Nav.SETTINGS, "Setări", R.drawable.ic_settings)
@@ -876,6 +1280,7 @@ class MainActivity : AppCompatActivity() {
                 when (nav) {
                     Nav.HOME -> showHome()
                     Nav.CATALOG -> showCatalog()
+                    Nav.GUIDE -> showGuide()
                     Nav.FAVORITES -> showFavorites()
                     Nav.SEARCH -> showSearch()
                     Nav.SETTINGS -> showSettings()
@@ -952,7 +1357,7 @@ class MainActivity : AppCompatActivity() {
                 "Mergi la Setări"
             ) { showSettings() })
             root.addView(content)
-            setContentView(root)
+            setScreenContent(root)
             return
         }
 
@@ -982,7 +1387,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(4), dp(4), dp(4), dp(4))
             adapter = CardAdapter(cards) { list, index ->
                 play(list, index, Screen.HOME)
-            }
+            }.also { visibleAdapter = it }
         }
         content.addView(cardList)
 
@@ -997,7 +1402,7 @@ class MainActivity : AppCompatActivity() {
         content.addView(groupList)
 
         root.addView(content)
-        setContentView(root)
+        setScreenContent(root)
     }
 
     // ---------- Catalog ----------
@@ -1041,7 +1446,7 @@ class MainActivity : AppCompatActivity() {
         })
 
         root.addView(content)
-        setContentView(root)
+        setScreenContent(root)
     }
 
     // ---------- lista de canale dintr-un grup ----------
@@ -1065,13 +1470,13 @@ class MainActivity : AppCompatActivity() {
             ))
         } else {
             val list = verticalList().apply {
-                adapter = ChannelAdapter(items, subtitleOf = { "Program indisponibil" }) { l, i ->
+                adapter = ChannelAdapter(items, subtitleOf = { epgSubtitle(it, it.group) }) { l, i ->
                     play(l, i, Screen.GROUP)
-                }
+                }.also { visibleAdapter = it }
             }
             content.addView(list)
             root.addView(content)
-            setContentView(root)
+            setScreenContent(root)
             val focusIndex = if (focusKey != null) {
                 items.indexOfFirst { it.favoriteKey == focusKey }
             } else 0
@@ -1079,7 +1484,50 @@ class MainActivity : AppCompatActivity() {
             return
         }
         root.addView(content)
-        setContentView(root)
+        setScreenContent(root)
+    }
+
+    // ---------- Ghid TV (EPG) ----------
+    private fun showGuide(focusKey: String? = null) {
+        screen = Screen.GUIDE
+        focusedChannel = null
+        val live = channels.filter { it.section == Section.LIVE }
+            .distinctBy { it.favoriteKey }
+        val items = if (live.isNotEmpty()) live else channels
+        val root = rootLayout()
+        root.addView(sidebar(Nav.GUIDE, focusActive = focusKey == null))
+        root.addView(divider())
+
+        val content = contentColumn()
+        content.addView(screenTitle("Ghid TV", "Ce se difuzează acum, pe fiecare canal"))
+        val status = label(epgStatus, 13f, textDim).apply {
+            setPadding(0, 0, 0, dp(10))
+        }
+        guideStatusView = status
+        content.addView(status)
+        if (items.isEmpty()) {
+            content.addView(emptyState(
+                "▦", "Nicio listă încărcată încă",
+                "După aprobare, lista și ghidul TV apar automat aici."
+            ))
+            root.addView(content)
+            setScreenContent(root)
+            return
+        }
+        val list = verticalList().apply {
+            adapter = ChannelAdapter(items, subtitleOf = { epgSubtitle(it, it.group) }) { l, i ->
+                play(l, i, Screen.GUIDE)
+            }.also { visibleAdapter = it }
+        }
+        content.addView(list)
+        root.addView(content)
+        setScreenContent(root)
+        if (focusKey != null) {
+            val index = items.indexOfFirst { it.favoriteKey == focusKey }
+            if (index >= 0) focusListItem(list, index)
+        }
+        // Ghid vechi/lipsă: încearcă reîmprospătarea în fundal.
+        loadEpgInBackground()
     }
 
     // ---------- Favorite ----------
@@ -1106,17 +1554,17 @@ class MainActivity : AppCompatActivity() {
                 "Mergi la Catalog"
             ) { showCatalog() })
             root.addView(content)
-            setContentView(root)
+            setScreenContent(root)
             return
         }
         val list = verticalList().apply {
-            adapter = ChannelAdapter(favs, subtitleOf = { it.group }) { l, i ->
+            adapter = ChannelAdapter(favs, subtitleOf = { epgSubtitle(it, it.group) }) { l, i ->
                 play(l, i, Screen.FAVORITES)
-            }
+            }.also { visibleAdapter = it }
         }
         content.addView(list)
         root.addView(content)
-        setContentView(root)
+        setScreenContent(root)
         if (focusKey != null) {
             val index = favs.indexOfFirst { it.favoriteKey == focusKey }
             if (index >= 0) focusListItem(list, index)
@@ -1186,6 +1634,7 @@ class MainActivity : AppCompatActivity() {
             results.adapter = SearchAdapter(items) { list, index ->
                 play(list, index, Screen.SEARCH)
             }.apply { channelResults = foundChannels }
+                .also { visibleAdapter = it }
         }
 
         input.addTextChangedListener(object : TextWatcher {
@@ -1198,7 +1647,7 @@ class MainActivity : AppCompatActivity() {
         refresh(searchQuery)
 
         root.addView(content)
-        setContentView(root)
+        setScreenContent(root)
         input.requestFocus()
     }
 
@@ -1219,7 +1668,7 @@ class MainActivity : AppCompatActivity() {
         }
         content.addView(label("Setări", 27f, textMain, bold = true))
         content.addView(label(
-            "${channels.size} canale încărcate · AMPIPTV 1.1.0\n" +
+            "${channels.size} canale încărcate · AMPIPTV ${installedVersionName()}\n" +
                 "Cont: ${store.ownerEmail() ?: "—"}\nDevice ID: ${store.deviceId()}",
             16f, textDim
         ).apply { setPadding(0, dp(4), 0, dp(22)) })
@@ -1243,6 +1692,7 @@ class MainActivity : AppCompatActivity() {
                             main.post {
                                 channels = parsed
                                 toast("Listă actualizată: ${parsed.size} canale")
+                                loadEpgInBackground()
                                 showSettings()
                             }
                         } else {
@@ -1257,6 +1707,14 @@ class MainActivity : AppCompatActivity() {
                         main.post { toast("Nu am putut actualiza lista. Verifică activarea.") }
                 }
             }
+        }
+        settingButton("Verifică actualizări") { checkForUpdate(manual = true) }
+        content.addView(label(epgStatus, 14f, textDim).apply {
+            setPadding(0, dp(10), 0, dp(6))
+        })
+        settingButton("Reîmprospătează ghidul TV (EPG)") {
+            toast("Reîmprospătez ghidul TV…")
+            loadEpgInBackground(force = true)
         }
         settingButton("Șterge istoricul „Cele mai vizionate”") {
             store.clearHistory()
@@ -1289,28 +1747,41 @@ class MainActivity : AppCompatActivity() {
                 .show()
         }
         content.addView(label(
-            "În player: Sus/Jos schimbă canalul, OK arată temporar numele canalului și comenzile, " +
-                "Back te întoarce la listă, tasta galbenă sau F pune la favorite. " +
+            "În player: Sus/Jos schimbă canalul, OK arată temporar numele canalului, " +
+                "programul curent și comenzile, Dreapta sau tasta Ghid deschide programul " +
+                "zilei, MENU deschide meniul cu Program / Subtitrări / Audio, tasta CC " +
+                "(sau C) alege subtitrarea, Back te întoarce la listă, tasta galbenă sau F " +
+                "pune la favorite. Back din player lasă mini-playerul jos, cu redarea pornită: " +
+                "OK pe alt canal comută, Deschide revine fullscreen, Închide oprește. " +
                 "În liste, ține apăsat OK pe un canal pentru favorite.",
             15f, textDim
         ).apply { setPadding(0, dp(18), 0, 0) })
 
         scroll.addView(content)
         root.addView(scroll)
-        setContentView(root)
+        setScreenContent(root)
     }
 
-    // ---------- player (ExoPlayer, neschimbat ca funcționalitate) ----------
+    // ---------- player fullscreen + mini-player (o singură instanță) ----------
     private fun play(list: List<Channel>, index: Int, returnTo: Screen) {
         if (list.isEmpty()) return
+        val target = list[((index % list.size) + list.size) % list.size]
+        // Același canal ca în mini-player: revenim fullscreen fără restart.
+        val sameAsMini = player != null &&
+            miniChannel?.favoriteKey == target.favoriteKey
         screen = Screen.PLAYER
         playerReturn = returnTo
         playerList = list
         playerIndex = index
         focusedChannel = null
-        releasePlayer()
+        // Desprinde suprafața mică; instanța ExoPlayer rămâne aceeași.
+        miniPlayerView?.player = null
+        miniPlayerView = null
+        miniPlayPauseButton = null
+        main.removeCallbacks(hideOverlayRunnable)
 
         val frame = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        playerFrame = frame
         val playerView = PlayerView(this).apply {
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
@@ -1320,7 +1791,7 @@ class MainActivity : AppCompatActivity() {
         }
         frame.addView(playerView)
 
-        // Titlu canal + program (fără EPG inventat).
+        // Titlu canal + programul curent real din EPG (sau indisponibil).
         val overlay = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.argb(165, 7, 20, 38))
@@ -1331,17 +1802,31 @@ class MainActivity : AppCompatActivity() {
             )
         }
         val title = label("", 24f, textMain, bold = true)
+        val programme = label("Program indisponibil", 16f, silver, maxLines = 2)
         playerTitle = title
+        playerProgramme = programme
         playerOverlay = overlay
         overlay.addView(title)
-        overlay.addView(label("Program indisponibil", 15f, silver))
+        overlay.addView(programme)
+        overlay.addView(label(
+            "Dreapta: Program  ·  MENU: Subtitrări/Audio  ·  CC: Subtitrări",
+            13f, textDim
+        ).apply { setPadding(0, dp(6), 0, 0) })
         frame.addView(overlay)
+        fullPlayerView = playerView
         setContentView(frame)
 
-        player = ExoPlayer.Builder(this).build().also { exo ->
-            playerView.player = exo
+        val exo = player ?: ExoPlayer.Builder(this).build().also { player = it }
+        playerView.player = exo
+        if (sameAsMini) {
+            val channel = playerList[playerIndex]
+            val star = if (channel.favoriteKey in favorites) "  ★" else ""
+            playerTitle?.text = "${playerIndex + 1}. ${channel.name}$star"
+            updatePlayerProgramme()
+            showPlayerOverlay()
+        } else {
+            startChannel(playerIndex)
         }
-        startChannel(playerIndex)
         playerView.requestFocus()
     }
 
@@ -1350,10 +1835,13 @@ class MainActivity : AppCompatActivity() {
         if (playerList.isEmpty()) return
         playerIndex = ((index % playerList.size) + playerList.size) % playerList.size
         val channel = playerList[playerIndex]
+        miniChannel = channel
         // Istoric local pentru „Cele mai vizionate” de pe Acasă.
         store.recordPlay(channel.favoriteKey)
         val star = if (channel.favoriteKey in favorites) "  ★" else ""
         playerTitle?.text = "${playerIndex + 1}. ${channel.name}$star"
+        updatePlayerProgramme()
+        if (programmePanel?.visibility == View.VISIBLE) buildProgrammePanel()
         showPlayerOverlay()
 
         val headers = mutableMapOf<String, String>()
@@ -1375,7 +1863,25 @@ class MainActivity : AppCompatActivity() {
      * ~4 secunde, ca imaginea să rămână curată. Reapare la OK/Info și la
      * schimbarea canalului.
      */
+    /** Textul programului curent din overlay; onest fără EPG. */
+    private fun updatePlayerProgramme() {
+        val channel = playerList.getOrNull(playerIndex) ?: return
+        val now = System.currentTimeMillis()
+        val current = epg?.nowProgramme(channel, now)
+        playerProgramme?.text = if (current == null) {
+            "Program indisponibil"
+        } else {
+            val next = epg?.nextProgramme(channel, now)
+            val nextText = next?.let {
+                "\nUrmează ${formatTime(it.startMs)}: ${it.title}"
+            }.orEmpty()
+            "▶ ${current.title} · ${formatTime(current.startMs)}–" +
+                "${formatTime(current.stopMs)}$nextText"
+        }
+    }
+
     private fun showPlayerOverlay() {
+        updatePlayerProgramme()
         val overlay = playerOverlay ?: return
         main.removeCallbacks(hideOverlayRunnable)
         overlay.animate().cancel()
@@ -1384,18 +1890,41 @@ class MainActivity : AppCompatActivity() {
         main.postDelayed(hideOverlayRunnable, 4_000)
     }
 
+    /** Eliberare completă: fullscreen, mini-player și instanța ExoPlayer. */
     private fun releasePlayer() {
         main.removeCallbacks(hideOverlayRunnable)
         playerOverlay?.animate()?.cancel()
+        fullPlayerView?.player = null
+        miniPlayerView?.player = null
         player?.release()
         player = null
+        miniChannel = null
+        fullPlayerView = null
+        miniPlayerView = null
+        miniPlayPauseButton = null
         playerTitle = null
+        playerProgramme = null
         playerOverlay = null
+        programmePanel = null
+        playerFrame = null
     }
 
+    /**
+     * Back din fullscreen: redarea continuă în mini-playerul de jos,
+     * în ecranul din care s-a pornit. Se oprește doar la „Închide”.
+     */
     private fun exitPlayer() {
         val lastKey = playerList.getOrNull(playerIndex)?.favoriteKey
-        releasePlayer()
+        main.removeCallbacks(hideOverlayRunnable)
+        playerOverlay?.animate()?.cancel()
+        fullPlayerView?.player = null
+        fullPlayerView = null
+        playerTitle = null
+        playerProgramme = null
+        playerOverlay = null
+        programmePanel = null
+        playerFrame = null
+        miniChannel = playerList.getOrNull(playerIndex)
         when (playerReturn) {
             Screen.GROUP -> {
                 val group = currentGroup
@@ -1403,9 +1932,214 @@ class MainActivity : AppCompatActivity() {
                 else showHome()
             }
             Screen.FAVORITES -> showFavorites(focusKey = lastKey)
+            Screen.GUIDE -> showGuide(focusKey = lastKey)
             Screen.SEARCH -> showSearch()
             else -> showHome()
         }
+    }
+
+    // ---------- panoul „Program” din player (acum/urmează + ziua) ----------
+    private fun toggleProgrammePanel() {
+        val panel = programmePanel
+        if (panel != null && panel.visibility == View.VISIBLE) {
+            panel.visibility = View.GONE
+            showPlayerOverlay()
+        } else {
+            buildProgrammePanel()
+            programmePanel?.visibility = View.VISIBLE
+            programmePanel?.requestFocus()
+        }
+    }
+
+    private fun buildProgrammePanel() {
+        val frame = playerFrame ?: return
+        val channel = playerList.getOrNull(playerIndex) ?: return
+        programmePanel?.let { frame.removeView(it) }
+
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(18), dp(22), dp(18))
+        }
+        content.addView(label("Program", 22f, textMain, bold = true))
+        content.addView(label(channel.name, 16f, silver, bold = true).apply {
+            setPadding(0, dp(2), 0, dp(12))
+        })
+
+        val now = System.currentTimeMillis()
+        val current = epg?.nowProgramme(channel, now)
+        val next = epg?.nextProgramme(channel, now)
+        if (current == null && next == null) {
+            content.addView(label("Program indisponibil", 17f, textMain, bold = true))
+            content.addView(label(
+                "Ghidul TV nu are date pentru acest canal. $epgStatus",
+                14f, textDim
+            ).apply { setPadding(0, dp(6), 0, 0) })
+        } else {
+            if (current != null) {
+                content.addView(label("ACUM", 13f, accent, bold = true))
+                content.addView(label(
+                    "${formatTime(current.startMs)}–${formatTime(current.stopMs)}  ${current.title}",
+                    17f, textMain, bold = true
+                ).apply { setPadding(0, dp(2), 0, dp(4)) })
+                current.description?.let { desc ->
+                    content.addView(label(desc, 14f, silver).apply {
+                        setPadding(0, 0, 0, dp(10))
+                    })
+                }
+            }
+            if (next != null) {
+                content.addView(label("URMEAZĂ", 13f, accent, bold = true))
+                content.addView(label(
+                    "${formatTime(next.startMs)}–${formatTime(next.stopMs)}  ${next.title}",
+                    16f, silver
+                ).apply { setPadding(0, dp(2), 0, dp(14)) })
+            }
+            // Lista zilei locale curente.
+            val dayStart = Calendar.getInstance().apply {
+                set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+            val dayProgrammes = epg?.programmesBetween(
+                channel, dayStart, dayStart + 24L * 60 * 60 * 1000
+            ).orEmpty()
+            if (dayProgrammes.isNotEmpty()) {
+                content.addView(label("ASTĂZI", 13f, accent, bold = true).apply {
+                    setPadding(0, dp(4), 0, dp(6))
+                })
+                for (programme in dayProgrammes) {
+                    val isNow = programme.isNow(now)
+                    content.addView(label(
+                        "${if (isNow) "▶ " else ""}${formatTime(programme.startMs)}  ${programme.title}",
+                        15f, if (isNow) textMain else textDim, bold = isNow, maxLines = 2
+                    ).apply { setPadding(0, dp(3), 0, dp(3)) })
+                }
+            }
+        }
+        content.addView(label(
+            "Back sau Dreapta închide programul.",
+            13f, textDim
+        ).apply { setPadding(0, dp(16), 0, 0) })
+
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(Color.argb(225, 7, 20, 38))
+            isFocusable = true
+            isFocusableInTouchMode = false
+            layoutParams = FrameLayout.LayoutParams(
+                dp(460), ViewGroup.LayoutParams.MATCH_PARENT,
+                Gravity.END or Gravity.CENTER_VERTICAL
+            )
+            addView(content)
+        }
+        programmePanel = scroll
+        frame.addView(scroll)
+    }
+
+    // ---------- meniu player: program, subtitrări, audio ----------
+    private fun showPlayerMenu() {
+        if (player == null) return
+        val hasText = trackOptions(C.TRACK_TYPE_TEXT).isNotEmpty()
+        val hasAudio = trackOptions(C.TRACK_TYPE_AUDIO).size > 1
+        val items = arrayOf(
+            "Program",
+            if (hasText) "Subtitrări" else "Subtitrări (fără subtitrări disponibile)",
+            if (hasAudio) "Audio" else "Audio (o singură pistă)",
+            "Favorite"
+        )
+        AlertDialog.Builder(this)
+            .setTitle(playerList.getOrNull(playerIndex)?.name ?: "Player")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> toggleProgrammePanel()
+                    1 -> showTrackDialog(C.TRACK_TYPE_TEXT)
+                    2 -> showTrackDialog(C.TRACK_TYPE_AUDIO)
+                    3 -> toggleFavoriteCurrent()
+                }
+            }
+            .show()
+    }
+
+    private data class TrackOption(
+        val label: String,
+        val groupIndex: Int,
+        val trackIndex: Int,
+        val selected: Boolean
+    )
+
+    private fun trackOptions(trackType: Int): List<TrackOption> {
+        val exo = player ?: return emptyList()
+        val options = mutableListOf<TrackOption>()
+        val groups = exo.currentTracks.groups
+        for ((groupIndex, group) in groups.withIndex()) {
+            if (group.type != trackType) continue
+            for (trackIndex in 0 until group.length) {
+                if (!group.isTrackSupported(trackIndex)) continue
+                val format = group.getTrackFormat(trackIndex)
+                val languageName = format.language?.let { code ->
+                    Locale(code).getDisplayLanguage(Locale("ro"))
+                        .replaceFirstChar { it.uppercase(Locale("ro")) }
+                        .ifBlank { code }
+                }
+                val base = format.label?.ifBlank { null }
+                    ?: languageName
+                    ?: "Pistă ${options.size + 1}"
+                val suffix = format.language
+                    ?.takeIf { format.label != null }
+                    ?.let { " ($it)" }.orEmpty()
+                options += TrackOption(
+                    label = base + suffix,
+                    groupIndex = groupIndex,
+                    trackIndex = trackIndex,
+                    selected = group.isTrackSelected(trackIndex)
+                )
+            }
+        }
+        return options
+    }
+
+    /** Alege pista de subtitrare/audio; aplicare imediată prin Media3. */
+    private fun showTrackDialog(trackType: Int) {
+        val exo = player ?: return
+        val isText = trackType == C.TRACK_TYPE_TEXT
+        val options = trackOptions(trackType)
+        if (options.isEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle(if (isText) "Subtitrări" else "Audio")
+                .setMessage(
+                    if (isText) "Fără subtitrări disponibile pentru acest canal."
+                    else "Nu există piste audio alternative pentru acest canal."
+                )
+                .setPositiveButton("OK", null)
+                .show()
+            return
+        }
+        val labels = mutableListOf<String>()
+        if (isText) labels += "Fără subtitrare"
+        labels += options.map { if (it.selected) "✓ ${it.label}" else it.label }
+        AlertDialog.Builder(this)
+            .setTitle(if (isText) "Subtitrări" else "Audio")
+            .setItems(labels.toTypedArray()) { _, which ->
+                val builder = exo.trackSelectionParameters.buildUpon()
+                if (isText && which == 0) {
+                    builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                    builder.clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                    toast("Subtitrări oprite")
+                } else {
+                    val option = options[if (isText) which - 1 else which]
+                    val group = exo.currentTracks.groups[option.groupIndex]
+                    builder.setTrackTypeDisabled(trackType, false)
+                    builder.clearOverridesOfType(trackType)
+                    builder.addOverride(
+                        TrackSelectionOverride(group.mediaTrackGroup, option.trackIndex)
+                    )
+                    toast(
+                        if (isText) "Subtitrare: ${option.label}"
+                        else "Audio: ${option.label}"
+                    )
+                }
+                exo.trackSelectionParameters = builder.build()
+                showPlayerOverlay()
+            }
+            .show()
     }
 
     private fun toggleFavoriteCurrent() {
@@ -1422,25 +2156,54 @@ class MainActivity : AppCompatActivity() {
                 event.keyCode == KeyEvent.KEYCODE_F ||
                 event.keyCode == KeyEvent.KEYCODE_BOOKMARK
             if (screen == Screen.PLAYER) {
+                val panelOpen = programmePanel?.visibility == View.VISIBLE
                 when (event.keyCode) {
-                    KeyEvent.KEYCODE_BACK -> { exitPlayer(); return true }
+                    KeyEvent.KEYCODE_BACK -> {
+                        if (panelOpen) {
+                            programmePanel?.visibility = View.GONE
+                            showPlayerOverlay()
+                        } else {
+                            exitPlayer()
+                        }
+                        return true
+                    }
                     KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
-                        startChannel(playerIndex - 1); return true
+                        // Cu panoul deschis, Sus/Jos derulează programul zilei.
+                        if (!panelOpen) {
+                            startChannel(playerIndex - 1); return true
+                        }
                     }
                     KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
-                        startChannel(playerIndex + 1); return true
+                        if (!panelOpen) {
+                            startChannel(playerIndex + 1); return true
+                        }
+                    }
+                    KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_GUIDE -> {
+                        toggleProgrammePanel(); return true
+                    }
+                    KeyEvent.KEYCODE_MENU -> {
+                        showPlayerMenu(); return true
+                    }
+                    KeyEvent.KEYCODE_CAPTIONS, KeyEvent.KEYCODE_C -> {
+                        showTrackDialog(C.TRACK_TYPE_TEXT); return true
+                    }
+                    KeyEvent.KEYCODE_MEDIA_AUDIO_TRACK -> {
+                        showTrackDialog(C.TRACK_TYPE_AUDIO); return true
                     }
                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
-                    KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_INFO,
-                    KeyEvent.KEYCODE_MENU -> {
-                        // Arată temporar numele canalului; comenzile playerului
-                        // rămân gestionate de PlayerView (nu consumăm tasta).
+                    KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_INFO -> {
+                        // Arată temporar numele canalului și programul;
+                        // comenzile playerului rămân la PlayerView.
                         showPlayerOverlay()
                     }
                     else -> if (isFavoriteKey) {
                         toggleFavoriteCurrent(); return true
                     }
                 }
+            } else if (event.keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE &&
+                miniChannel != null
+            ) {
+                toggleMiniPlayPause(); return true
             } else if (isFavoriteKey && currentFocus !is EditText) {
                 // Tasta galbenă / F funcționează și în liste, pe canalul focalizat.
                 val channel = focusedChannel
@@ -1465,10 +2228,11 @@ class MainActivity : AppCompatActivity() {
                 Nav.HOME -> showHome()
                 Nav.CATALOG -> showCatalog()
                 Nav.SEARCH -> showSearch()
+                Nav.GUIDE -> showGuide()
                 Nav.FAVORITES -> showFavorites()
                 Nav.SETTINGS -> showSettings()
             }
-            Screen.CATALOG, Screen.FAVORITES, Screen.SEARCH, Screen.SETTINGS -> showHome()
+            Screen.CATALOG, Screen.GUIDE, Screen.FAVORITES, Screen.SEARCH, Screen.SETTINGS -> showHome()
             Screen.ACTIVATION, Screen.WAITING, Screen.HOME -> super.onBackPressed()
             Screen.PAIRING -> if (channels.isNotEmpty()) {
                 pairingGeneration++
@@ -1526,6 +2290,7 @@ class MainActivity : AppCompatActivity() {
         private val texts: LinearLayout = row.getChildAt(1) as LinearLayout
         val name: TextView = texts.getChildAt(0) as TextView
         val subtitle: TextView = texts.getChildAt(1) as TextView
+        val progress: LinearLayout = texts.getChildAt(2) as LinearLayout
         val star: TextView = row.getChildAt(2) as TextView
     }
 
@@ -1549,6 +2314,23 @@ class MainActivity : AppCompatActivity() {
         }
         texts.addView(label("", 17f, textMain, bold = true, maxLines = 1))
         texts.addView(label("", 13f, textDim, maxLines = 1))
+        // Bara de progres a programului curent (ascunsă fără EPG).
+        val progress = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(Color.parseColor("#1E3A5F"))
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(4)
+            ).apply { topMargin = dp(4) }
+        }
+        progress.addView(View(this).apply {
+            setBackgroundColor(accent)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0f)
+        })
+        progress.addView(View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+        })
+        texts.addView(progress)
         row.addView(texts)
         row.addView(label("", 20f, starDim).apply {
             gravity = Gravity.CENTER
@@ -1565,6 +2347,20 @@ class MainActivity : AppCompatActivity() {
     ) {
         holder.name.text = channel.name
         holder.subtitle.text = subtitle
+        val nowProgramme = if (channel.section == Section.LIVE) {
+            epg?.nowProgramme(channel)
+        } else null
+        if (nowProgramme != null) {
+            val fraction = nowProgramme.progress(System.currentTimeMillis())
+            holder.progress.visibility = View.VISIBLE
+            (holder.progress.getChildAt(0).layoutParams as LinearLayout.LayoutParams)
+                .weight = fraction
+            (holder.progress.getChildAt(1).layoutParams as LinearLayout.LayoutParams)
+                .weight = 1f - fraction
+            holder.progress.requestLayout()
+        } else {
+            holder.progress.visibility = View.GONE
+        }
         holder.star.text = starText(channel)
         holder.star.setTextColor(starColor(channel))
         holder.logoBox.bind(channel)
@@ -1721,7 +2517,8 @@ class MainActivity : AppCompatActivity() {
         override fun onBindViewHolder(holder: Holder, position: Int) {
             val (channel, subtitle) = items[position]
             holder.name.text = channel.name
-            holder.subtitle.text = subtitle
+            holder.subtitle.text = epg?.nowProgramme(channel)
+                ?.let { "▶ ${it.title}" } ?: subtitle
             holder.logoBox.bind(channel)
             holder.card.setOnClickListener {
                 onPlay(items.map { it.first }, position)
@@ -1788,7 +2585,8 @@ class MainActivity : AppCompatActivity() {
                     showGroup(item.name, Nav.SEARCH)
                 }
                 is SearchItem.ChannelItem -> bindChannel(
-                    holder as ChannelHolder, item.channel, item.channel.group
+                    holder as ChannelHolder, item.channel,
+                    epgSubtitle(item.channel, item.channel.group)
                 ) {
                     onPlay(channelResults, item.index)
                 }

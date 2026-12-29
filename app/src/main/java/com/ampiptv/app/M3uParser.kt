@@ -143,6 +143,31 @@ object M3uParser {
         return Section.LIVE
     }
 
+    /**
+     * Adresele ghidului TV (XMLTV) din antetul `#EXTM3U`:
+     * `url-tvg`, `x-tvg-url` sau `tvg-url`. Valoarea poate conține mai
+     * multe adrese separate prin virgulă; le întoarcem pe cele http(s),
+     * în ordine, fără duplicate.
+     */
+    fun epgUrls(content: String): List<String> {
+        for (rawLine in content.lineSequence()) {
+            val line = rawLine.trim().trimStart('\uFEFF')
+            if (line.isEmpty()) continue
+            if (!line.startsWith("#EXTM3U", ignoreCase = true)) return emptyList()
+            val attrs = attrRegex.findAll(line).associate { m ->
+                m.groupValues[1].lowercase() to
+                    (m.groupValues[2].ifEmpty { m.groupValues[3] })
+            }
+            val raw = attrs["url-tvg"] ?: attrs["x-tvg-url"] ?: attrs["tvg-url"]
+                ?: return emptyList()
+            return raw.split(',')
+                .map { it.trim() }
+                .filter { it.startsWith("http://", true) || it.startsWith("https://", true) }
+                .distinct()
+        }
+        return emptyList()
+    }
+
     private fun commaOutsideQuotes(s: String): Int {
         var inQuotes = false
         for (i in s.indices) {

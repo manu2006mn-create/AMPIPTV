@@ -128,8 +128,44 @@ class Store(context: Context) {
         return secret
     }
 
+    // ---------- cache ghid TV (EPG XMLTV) ----------
+
+    private val epgFile = File(context.filesDir, "epg.xml")
+
+    /** Ghidul salvat local (XML decomprimat), dacă există. */
+    fun readEpgCache(): ByteArray? =
+        if (epgFile.exists() && epgFile.length() > 0) {
+            try { epgFile.readBytes() } catch (_: Exception) { null }
+        } else null
+
+    fun saveEpgCache(xml: ByteArray, sourceUrl: String) {
+        try {
+            epgFile.writeBytes(xml)
+            prefs.edit()
+                .putString(KEY_EPG_SOURCE, sourceUrl)
+                .putLong(KEY_EPG_FETCHED_AT, System.currentTimeMillis())
+                .apply()
+        } catch (_: Exception) {
+            // Cache-ul e opțional: ghidul rămâne în memorie pentru sesiune.
+        }
+    }
+
+    fun epgSourceUrl(): String? = prefs.getString(KEY_EPG_SOURCE, null)
+
+    fun epgFetchedAt(): Long = prefs.getLong(KEY_EPG_FETCHED_AT, 0L)
+
+    /** Când a amânat utilizatorul actualizarea („Mai târziu”). */
+    fun updateSnoozedAt(): Long = prefs.getLong(KEY_UPDATE_SNOOZED_AT, 0L)
+
+    fun snoozeUpdate() {
+        prefs.edit().putLong(KEY_UPDATE_SNOOZED_AT, System.currentTimeMillis()).apply()
+    }
+
     companion object {
         private const val MAX_HISTORY_ENTRIES = 200
+        private const val KEY_EPG_SOURCE = "epg_source"
+        private const val KEY_EPG_FETCHED_AT = "epg_fetched_at"
+        private const val KEY_UPDATE_SNOOZED_AT = "update_snoozed_at"
         private const val KEY_PLAYLIST_URL = "playlist_url"
         private const val KEY_FAVORITES = "favorites"
         private const val KEY_HISTORY = "play_history"

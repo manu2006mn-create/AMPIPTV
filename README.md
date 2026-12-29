@@ -46,18 +46,57 @@ din panou și rutele de cod TV existau deja și sunt refolosite ca atare.
 - **Catalog:** toate grupurile cu număr de elemente și căutare de grup;
   deschiderea unui grup arată canalele lui.
 - **Lista de canale:** rânduri închise compacte, logo pătrat rotunjit în
-  stânga (sau inițiala canalului), nume, „Program indisponibil” (nu există
-  EPG încă, nu se inventează program) și stea de favorit în dreapta
-  (☆/★ albastru deschis). OK = redare, OK lung sau tasta galbenă/F =
-  adaugă/scoate de la favorite.
+  stânga (sau inițiala canalului), nume, programul curent real din EPG cu
+  bară de progres și ora de final (sau „Program indisponibil”, onest,
+  fără program inventat) și stea de favorit în dreapta (☆/★ albastru
+  deschis). OK = redare, OK lung sau tasta galbenă/F = adaugă/scoate de
+  la favorite.
+- **Ghid TV (EPG XMLTV real):** ecran propriu în meniul lateral, cu
+  canalele live și ce se difuzează acum. Sursa: întâi antetul playlistului
+  (`url-tvg`/`x-tvg-url`/`tvg-url` din `#EXTM3U`), altfel ghidul public
+  gratuit pentru România de la epgshare01
+  (`https://epgshare01.online/epgshare01/epg_ripper_RO1.xml.gz`, verificat
+  2026-12-29; ghidurile gata făcute iptv-org nu mai sunt publicate din
+  2023). Cache local, reîmprospătare la pornire dacă e mai vechi de ~6
+  ore sau manual din Setări, parsare în fundal, potrivire după `tvg-id`
+  cu fallback pe nume normalizat (fără diacritice/majuscule/sufixe HD).
+  Orele XMLTV cu offset se convertesc corect în fusul local. Acoperirea
+  depinde de ghid: canalele fără date arată „Program indisponibil”.
 - **Favorite:** listă proprie, cu stare goală prietenoasă și scurtătură spre
   Catalog. **Căutare:** canale și grupuri după nume, grupurile primele.
 - **Istoric local:** fiecare redare se salvează local (SharedPreferences,
   număr de redări + ultima redare), alimentează „Cele mai vizionate” și se
   poate șterge din Setări. Nu pleacă nimic de pe dispozitiv.
-- **Player:** fullscreen ExoPlayer, Sus/Jos schimbă canalul, Back revine la
-  lista din care ai pornit (pe canalul redat), tasta galbenă sau F adaugă/
-  scoate de la favorite, titlu cu nume și „Program indisponibil”.
+- **Player:** fullscreen ExoPlayer, Sus/Jos schimbă canalul, tasta
+  galbenă sau F adaugă/scoate de la favorite. Overlay-ul cu numele
+  canalului și programul curent real (cu „Urmează”) dispare automat după
+  ~4 secunde și reapare la OK/Info/schimbarea canalului. Dreapta sau
+  tasta Ghid deschide panoul „Program” (acum/urmează + lista zilei,
+  derulabil cu Sus/Jos, Back închide). MENU deschide meniul cu Program /
+  Subtitrări / Audio / Favorite; tasta CC (sau C) alege subtitrarea din
+  pistele streamului (inclusiv „Fără subtitrare”; fără piste, mesajul
+  „Fără subtitrări disponibile”), la fel pistele audio alternative.
+- **Mini-player:** Back din fullscreen revine la lista din care ai pornit,
+  cu redarea continuând în mini-playerul de jos (video mic, nume, program
+  curent, Deschide/Pauză/Închide). O singură instanță ExoPlayer, mutată
+  între fullscreen și mini. OK pe alt canal comută fullscreen, „Deschide”
+  revine fullscreen pe canalul curent fără restart, „Închide” oprește și
+  eliberează playerul. Mini-playerul nu fură focusul: ajungi la butoanele
+  lui cu D-pad jos, după ultimul element; tasta Play/Pauză de pe
+  telecomandă pune pauză/reia din listă.
+- **Actualizare din aplicație:** verificare tăcută la pornire și manuală
+  din Setări („Verifică actualizări”). Dacă există build mai nou, dialog
+  „Actualizare disponibilă” cu Actualizează / Mai târziu (fără forțare,
+  amânarea ține 24h pentru verificarea automată). Descarcă
+  `AMPIPTV-universal.apk` din release-ul `test-aplicatie-noua` și pornește
+  instalatorul Android (FileProvider + `REQUEST_INSTALL_PACKAGES`); dacă
+  permisiunea de instalare din surse necunoscute lipsește, îndrumă în
+  română spre setarea ei și continuă automat la revenire. Mecanism de
+  versiune: `versionCode`/`versionName` din `app/build.gradle.kts` cresc
+  împreună cu `version-android.json` din rădăcina repo-ului, în același
+  commit; aplicația citește întâi `version-android.json` din release
+  (dacă workflow-ul pregătit cu versionCode automat e instalat manual),
+  altfel fișierul din repo.
 - **Cod TV + QR și link M3U manual (secundar, din Setări):** cod de 6 cifre,
   QR spre pagina mobilă, lista trimisă de pe telefon se încarcă automat.
   Nu ocolesc activarea cu e-mail.
@@ -83,10 +122,16 @@ Local, cu Android Studio: deschide folderul proiectului și rulează pe
 emulator. Din linie de comandă, cu Gradle 8.9 și Android SDK 35:
 `gradle testDebugUnitTest assembleRelease`.
 
-Semnarea de test folosește cheia debug din CI, deci între două compilări
-trebuie dezinstalată versiunea anterioară
-(`adb uninstall com.ampiptv.app`), altfel apare eroarea de semnătură
-incompatibilă. Pentru distribuție publică se face un keystore propriu.
+Semnarea de test folosește cheia debug din CI, care se poate schimba
+între build-uri: actualizarea peste versiunea veche poate fi refuzată de
+Android cu „semnătură incompatibilă”, caz în care trebuie dezinstalată
+întâi versiunea veche (`adb uninstall com.ampiptv.app`) și apoi instalat
+APK-ul nou. Pasul pentru semnare stabilă (de făcut manual, fără secrete
+în repo): generează un keystore propriu, urcă-l ca secret base64 în
+GitHub Actions (`Settings → Secrets and variables → Actions`, de ex.
+`KEYSTORE_BASE64` + parolele ca secrete), decodează-l în workflow și
+semnează release-ul cu el; din acel moment actualizările peste merg fără
+dezinstalare. Nu genera/urca keystore-ul sau parolele în cod.
 
 ## Cum se instalează
 
@@ -100,9 +145,7 @@ Permite instalarea din surse necunoscute pentru Downloader, dacă ți se cere.
 
 ## Ce mai lipsește
 
-- EPG / ghid TV (XMLTV), cu program curent și următor.
 - Cont Xtream adăugat manual (utilizator/parolă/server), pe lângă M3U.
 - Mai multe playlisturi, continuare vizionare (VOD), control parental.
-- Alegere pistă audio/subtitrare în player, reconectare automată la căderea
-  streamului.
+- Reconectare automată la căderea streamului.
 - Keystore propriu de semnare pentru distribuție.
