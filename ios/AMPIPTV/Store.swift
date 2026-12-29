@@ -1,10 +1,17 @@
 import Foundation
 import Security
 
+/// O intrare din istoricul „Cele mai vizionate” (local, UserDefaults).
+struct WatchRecord: Codable {
+    var count: Int
+    var lastPlayed: Date
+}
+
 /// Stocare locală: identitatea dispozitivului, e-mailul, aprobarea,
-/// favoritele și playlistul (fișier privat în Documents).
-/// Cheia dispozitivului stă în Keychain; restul în UserDefaults.
-/// URL-urile din playlist pot conține credențiale: nu se loghează niciodată.
+/// favoritele, istoricul de vizionare și playlisturile (fișiere private
+/// în Documents). Cheia dispozitivului stă în Keychain; restul în
+/// UserDefaults. URL-urile din playlist pot conține credențiale:
+/// nu se loghează niciodată.
 final class Store {
     static let shared = Store()
 
@@ -14,6 +21,9 @@ final class Store {
         static let ownerEmail = "owner_email"
         static let approved = "approved"
         static let favorites = "favorites"
+        static let watchHistory = "watch_history"
+        static let customPlaylistActive = "custom_playlist_active"
+        static let customPlaylistName = "custom_playlist_name"
     }
     private let keychainService = "com.ampiptv.app.ios"
     private let keychainAccount = "device_secret"
@@ -21,6 +31,13 @@ final class Store {
     private var playlistURL: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("playlist.m3u")
+    }
+
+    /// Playlistul personalizat (opțiune secundară, după aprobare) stă separat,
+    /// ca să nu suprascrie lista primită din panoul administratorului.
+    private var customPlaylistURL: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("custom-playlist.m3u")
     }
 
     // MARK: - Identitate dispozitiv
@@ -68,6 +85,7 @@ final class Store {
         defaults.set(false, forKey: Keys.approved)
         keychainDelete()
         clearPlaylist()
+        clearCustomPlaylist()
         _ = deviceId()
         _ = deviceSecret()
     }
@@ -90,6 +108,60 @@ final class Store {
 
     func clearPlaylist() {
         try? FileManager.default.removeItem(at: playlistURL)
+    }
+
+    // MARK: - Playlist personalizat (secundar, după aprobare)
+
+    var isCustomPlaylistActive: Bool {
+        get { defaults.bool(forKey: Keys.customPlaylistActive) }
+        set { defaults.set(newValue, forKey: Keys.customPlaylistActive) }
+    }
+
+    var customPlaylistName: String? {
+        get { defaults.string(forKey: Keys.customPlaylistName) }
+        set { defaults.set(newValue, forKey: Keys.customPlaylistName) }
+    }
+
+    func readCustomPlaylist() -> String? {
+        guard let size = (try? customPlaylistURL
+            .resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? nil,
+            size > 0 else { return nil }
+        return try? String(contentsOf: customPlaylistURL, encoding: .utf8)
+    }
+
+    func saveCustomPlaylist(_ content: String, name: String) {
+        try? content.write(to: customPlaylistURL, atomically: true, encoding: .utf8)
+        customPlaylistName = name
+        isCustomPlaylistActive = true
+    }
+
+    func clearCustomPlaylist() {
+        try? FileManager.default.removeItem(at: customPlaylistURL)
+        defaults.removeObject(forKey: Keys.customPlaylistName)
+        defaults.set(false, forKey: Keys.customPlaylistActive)
+    }
+
+    // MARK: - Istoric „Cele mai vizionate”
+
+    func watchHistory() -> [String: WatchRecord] {
+        guard let data = defaults.data(forKey: Keys.watchHistory),
+              let decoded = try? JSONDecoder().decode(
+                [String: WatchRecord].self, from: data) else { return [:] }
+        return decoded
+    }
+
+    /// Notează o redare și întoarce istoricul actualizat.
+    @discardableResult
+    func recordWatch(_ key: String) -> [String: WatchRecord] {
+        var history = watchHistory()
+        var record = history[key] ?? WatchRecord(count: 0, lastPlayed: Date())
+        record.count += 1
+        record.lastPlayed = Date()
+        history[key] = record
+        if let data = try? JSONEncoder().encode(history) {
+            defaults.set(data, forKey: Keys.watchHistory)
+        }
+        return history
     }
 
     // MARK: - Favorite

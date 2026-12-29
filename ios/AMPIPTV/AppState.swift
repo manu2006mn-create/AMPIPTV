@@ -1,9 +1,18 @@
 import Foundation
 import SwiftUI
 
+/// Un grup de canale cu numărul de elemente, în ordinea din playlist.
+struct ChannelGroup: Identifiable, Hashable {
+    let name: String
+    let count: Int
+    var id: String { name }
+}
+
 /// Starea aplicației și fluxul de activare, ca în aplicația Android:
 /// e-mail -> cerere în panoul administratorului -> aprobare + listă din
 /// panou -> aplicația primește lista automat și intră în canale.
+/// Fluxul acesta rămâne principal și neschimbat; playlistul personalizat
+/// (butonul +) e doar o opțiune secundară, după aprobare.
 @MainActor
 final class AppState: ObservableObject {
 
@@ -21,6 +30,16 @@ final class AppState: ObservableObject {
     @Published var favorites: Set<String> = []
     @Published var errorMessage: String?
     @Published var isRefreshing = false
+    /// Istoric local „Cele mai vizionate”: cheie canal -> redări + ultima dată.
+    @Published var watchHistory: [String: WatchRecord] = [:]
+    /// Numele listei afișate în selectorul de pe Acasă.
+    @Published var playlistName = "Lista din panou"
+    @Published var isCustomPlaylist = false
+    @Published var isAddingPlaylist = false
+
+    /// Playerul partajat: același AVPlayer în ecranul de redare și în
+    /// mini-playerul de jos, ca redarea să continue la revenirea în listă.
+    let playback = PlaybackController()
 
     let store = Store.shared
     private var client: ActivationClient { ActivationClient(store: store) }
@@ -31,9 +50,22 @@ final class AppState: ObservableObject {
 
     func start() {
         favorites = store.favorites()
+        watchHistory = store.watchHistory()
         if let email = store.ownerEmail, !email.isEmpty {
             if store.isApprovedCached, let content = store.readPlaylist() {
-                channels = M3uParser.parse(content)
+                // Lista din panou e principală; dacă utilizatorul alesese
+                // playlistul personalizat, îl reafișăm pe acela, dar
+                // verificarea aprobării de pe server rulează oricum.
+                if store.isCustomPlaylistActive,
+                   let custom = store.readCustomPlaylist() {
+                    channels = M3uParser.parse(custom)
+                    playlistName = store.customPlaylistName ?? "Playlist personalizat"
+                    isCustomPlaylist = true
+                } else {
+                    channels = M3uParser.parse(content)
+                    playlistName = "Lista din panou"
+                    isCustomPlaylist = false
+                }
                 phase = .ready
                 Task { await refreshFromServer(silent: true) }
             } else {
@@ -66,15 +98,22 @@ final class AppState: ObservableObject {
 
     func changeEmail() {
         stopPolling()
+        playback.stop()
         store.ownerEmail = nil
         store.isApprovedCached = false
+        store.clearCustomPlaylist()
+        isCustomPlaylist = false
+        playlistName = "Lista din panou"
         phase = .needsEmail
     }
 
     func resetActivation() {
         stopPolling()
+        playback.stop()
         store.resetActivation()
         channels = []
+        isCustomPlaylist = false
+        playlistName = "Lista din panou"
         errorMessage = nil
         phase = .needsEmail
     }
@@ -87,7 +126,12 @@ final class AppState: ObservableObject {
         case .playlist(let content):
             store.savePlaylist(content)
             store.isApprovedCached = true
-            channels = M3uParser.parse(content)
+            // Dacă e afișat playlistul personalizat, lista din panou se
+            // actualizează în fundal, fără să înlocuiască ce vede utilizatorul.
+            if !isCustomPlaylist {
+                channels = M3uParser.parse(content)
+                playlistName = "Lista din panou"
+            }
             phase = .ready
             stopPolling()
         case .waitingPlaylist:
@@ -121,6 +165,133 @@ final class AppState: ObservableObject {
     func isFavorite(_ channel: Channel) -> Bool {
         favorites.contains(channel.favoriteKey)
     }
+
+    // MARK: - Grupuri, favorite, istoric
+
+    /// Grupurile unei secțiuni (sau ale întregii liste), cu număr de elemente,
+    /// în ordinea în care apar în playlist.
+    func groups(in section: Section? = nil) -> [ChannelGroup] {
+        var order: [String] = []
+        var counts: [String: Int] = [:]
+        for channel in channels where section == nil || channel.section == section {
+            if counts[channel.group] == nil { order.append(channel.group) }
+            counts[channel.group, default: 0] += 1
+        }
+        return order.map { ChannelGroup(name: $0, count: counts[$0] ?? 0) }
+    }
+
+    func channels(inGroup group: String, section: Section? = nil) -> [Channel] {
+        channels.filter {
+            $0.group == group && (section == nil || $0.section == section)
+        }
+    }
+
+    var favoriteChannels: [Channel] {
+        channels.filter { isFavorite($0) }
+    }
+
+    var hasWatchHistory: Bool {
+        channels.contains { watchHistory[$0.favoriteKey] != nil }
+    }
+
+    /// „Cele mai vizionate”: după numărul de redări, apoi cea mai recentă.
+    /// Fără istoric, întoarce primele canale live ca recomandări oneste
+    /// (titlul secțiunii se schimbă în „Recomandate” în interfață).
+    func mostWatched(limit: Int = 12) -> [Channel] {
+        var seen = Set<String>()
+        let unique = channels.filter { seen.insert($0.favoriteKey).inserted }
+        let watched = unique
+            .filter { watchHistory[$0.favoriteKey] != nil }
+            .sorted { lhs, rhs in
+                let left = watchHistory[lhs.favoriteKey]
+                let right = watchHistory[rhs.favoriteKey]
+                if left?.count != right?.count {
+                    return (left?.count ?? 0) > (right?.count ?? 0)
+                }
+                return (left?.lastPlayed ?? .distantPast)
+                    > (right?.lastPlayed ?? .distantPast)
+            }
+        if !watched.isEmpty { return Array(watched.prefix(limit)) }
+        let live = unique.filter { $0.section == .live }
+        return Array((live.isEmpty ? unique : live).prefix(limit))
+    }
+
+    func playCount(for channel: Channel) -> Int {
+        watchHistory[channel.favoriteKey]?.count ?? 0
+    }
+
+    /// Pornește redarea și notează în istoric doar pornirea unui canal nou
+    /// (reluarea din mini-player nu umflă contorul).
+    func play(_ channel: Channel) {
+        if playback.play(channel) {
+            watchHistory = store.recordWatch(channel.favoriteKey)
+        }
+    }
+
+    // MARK: - Playlist personalizat (secundar, după aprobare)
+
+    /// Adaugă un playlist M3U după URL. Doar după aprobare (ecranul e
+    /// accesibil numai în faza .ready); lista din panou rămâne salvată
+    /// separat și se poate reveni la ea oricând din selector.
+    /// Întoarce un mesaj de eroare sau nil la succes.
+    func addCustomPlaylist(urlString: String) async -> String? {
+        let cleaned = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: cleaned),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              url.host != nil else {
+            return "Scrie un URL M3U valid, care începe cu http:// sau https://."
+        }
+        isAddingPlaylist = true
+        defer { isAddingPlaylist = false }
+        do {
+            var request = URLRequest(url: url)
+            request.timeoutInterval = 30
+            let (data, response) = try await URLSession.shared.data(for: request)
+            if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+                return "Serverul playlistului a răspuns cu HTTP \(http.statusCode). Verifică URL-ul."
+            }
+            let content = String(data: data, encoding: .utf8)
+                ?? String(data: data, encoding: .isoLatin1) ?? ""
+            let parsed = M3uParser.parse(content)
+            guard !parsed.isEmpty else {
+                return "Nu am găsit canale în acest playlist. Verifică URL-ul M3U."
+            }
+            let name = url.host.map { "Playlist \($0)" } ?? "Playlist personalizat"
+            store.saveCustomPlaylist(content, name: name)
+            playback.stop()
+            channels = parsed
+            playlistName = name
+            isCustomPlaylist = true
+            return nil
+        } catch {
+            return "Nu pot descărca playlistul. Verifică URL-ul și internetul."
+        }
+    }
+
+    /// Revine la lista primită din panoul administratorului.
+    func usePanelPlaylist() {
+        playback.stop()
+        store.isCustomPlaylistActive = false
+        isCustomPlaylist = false
+        playlistName = "Lista din panou"
+        if let content = store.readPlaylist() {
+            channels = M3uParser.parse(content)
+        }
+        Task { await refreshFromServer(silent: true) }
+    }
+
+    /// Reafișează playlistul personalizat salvat, dacă există.
+    func useCustomPlaylist() {
+        guard let content = store.readCustomPlaylist() else { return }
+        playback.stop()
+        store.isCustomPlaylistActive = true
+        channels = M3uParser.parse(content)
+        playlistName = store.customPlaylistName ?? "Playlist personalizat"
+        isCustomPlaylist = true
+    }
+
+    var hasCustomPlaylist: Bool { store.readCustomPlaylist() != nil }
 
     // MARK: - Privat
 
@@ -157,7 +328,10 @@ final class AppState: ObservableObject {
         case .playlist(let content):
             store.savePlaylist(content)
             store.isApprovedCached = true
-            channels = M3uParser.parse(content)
+            if !isCustomPlaylist {
+                channels = M3uParser.parse(content)
+                playlistName = "Lista din panou"
+            }
             phase = .ready
             stopPolling()
         case .waitingPlaylist:

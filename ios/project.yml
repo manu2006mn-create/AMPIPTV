@@ -22,7 +22,10 @@ targets:
       path: AMPIPTV/Info.plist
       properties:
         CFBundleDisplayName: AMPIPTV
-        UILaunchStoryboardName: ""
+        # Ecran de lansare albastru profund (culoarea LaunchBackground),
+        # urmat de splash-ul SwiftUI cu logo AMPIPTV centrat.
+        UILaunchScreen:
+          UIColorName: LaunchBackground
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         UISupportedInterfaceOrientations:

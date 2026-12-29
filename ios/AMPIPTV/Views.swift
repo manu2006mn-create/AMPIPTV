@@ -1,28 +1,73 @@
 import SwiftUI
 
+/// Rutele de navigație din fiecare tab (grup, player, setări…).
+enum Route: Hashable {
+    case group(name: String, section: Section?)
+    case player(Channel)
+    case mostWatched
+    case settings
+}
+
+enum AppTab: String, CaseIterable {
+    case home, catalog, favorites, search
+
+    var title: String {
+        switch self {
+        case .home: return "Acasă"
+        case .catalog: return "Catalog"
+        case .favorites: return "Favorite"
+        case .search: return "Căutare"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .home: return "house.fill"
+        case .catalog: return "square.grid.2x2.fill"
+        case .favorites: return "star.fill"
+        case .search: return "magnifyingglass"
+        }
+    }
+}
+
 struct ContentView: View {
     @EnvironmentObject var app: AppState
+    @State private var showSplash = true
 
     var body: some View {
-        Group {
-            switch app.phase {
-            case .needsEmail:
-                ActivationView()
-            case .working(let message):
-                StatusView(title: "AMPIPTV", message: message, showSpinner: true)
-            case .waitingApproval:
-                WaitingView(
-                    title: "În așteptarea aprobării",
-                    message: "Cererea ta a ajuns la administrator. După aprobare, lista se încarcă automat.")
-            case .waitingPlaylist:
-                WaitingView(
-                    title: "Aprobat",
-                    message: "Administratorul îți pune lista. O primești automat, fără să faci nimic.")
-            case .inactive(let message):
-                WaitingView(title: "Acces inactiv", message: message)
-            case .ready:
-                MainTabView()
+        ZStack {
+            Group {
+                switch app.phase {
+                case .needsEmail:
+                    ActivationView()
+                case .working(let message):
+                    StatusView(title: "AMPIPTV", message: message, showSpinner: true)
+                case .waitingApproval:
+                    WaitingView(
+                        title: "În așteptarea aprobării",
+                        message: "Cererea ta a ajuns la administrator. După aprobare, lista se încarcă automat.")
+                case .waitingPlaylist:
+                    WaitingView(
+                        title: "Aprobat",
+                        message: "Administratorul îți pune lista. O primești automat, fără să faci nimic.")
+                case .inactive(let message):
+                    WaitingView(title: "Acces inactiv", message: message)
+                case .ready:
+                    MainTabView()
+                }
             }
+
+            if showSplash {
+                SplashView()
+                    .transition(.opacity)
+                    .zIndex(1)
+            }
+        }
+        .preferredColorScheme(.dark)
+        .tint(Theme.accent)
+        .task {
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            withAnimation(.easeOut(duration: 0.35)) { showSplash = false }
         }
         .alert("AMPIPTV", isPresented: Binding(
             get: { app.errorMessage != nil },
@@ -34,41 +79,76 @@ struct ContentView: View {
     }
 }
 
-// MARK: - Activare
+/// Splash: logo AMPIPTV centrat pe albastru profund.
+struct SplashView: View {
+    var body: some View {
+        ZStack {
+            AppBackground()
+            VStack(spacing: 18) {
+                AmpLogo(markSize: 88, showWordmark: false)
+                // Textul separat doar fără logo-ul-imagine (care îl conține deja).
+                if !AmpLogoAsset.hasFullLogo {
+                    HStack(spacing: 0) {
+                        Text("AMP").foregroundStyle(Theme.textPrimary)
+                        Text("IPTV").foregroundStyle(Theme.accent)
+                    }
+                    .font(.system(size: 38, weight: .heavy, design: .rounded))
+                    .tracking(1)
+                }
+                ProgressView()
+                    .tint(Theme.silver)
+            }
+        }
+        .ignoresSafeArea()
+    }
+}
+
+// MARK: - Activare (flux neschimbat: e-mail -> aprobare -> listă din panou)
 
 struct ActivationView: View {
     @EnvironmentObject var app: AppState
     @State private var email = ""
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 24) {
-                Spacer()
-                Image(systemName: "tv.fill")
-                    .font(.system(size: 64))
-                    .foregroundStyle(.blue)
-                Text("AMPIPTV")
-                    .font(.largeTitle.bold())
-                Text("Scrie e-mailul tău. Cererea ajunge la administrator, iar după aprobare primești lista automat.")
-                    .multilineTextAlignment(.center)
-                    .foregroundStyle(.secondary)
-                TextField("E-mail", text: $email)
-                    .textFieldStyle(.roundedBorder)
-                    .keyboardType(.emailAddress)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                Button("Trimite cererea de activare") {
-                    app.submitEmail(email)
+        ZStack {
+            AppBackground()
+            ScrollView {
+                VStack(spacing: 22) {
+                    Spacer(minLength: 48)
+                    AmpLogo(markSize: 76, showWordmark: false)
+                    if !AmpLogoAsset.hasFullLogo {
+                        HStack(spacing: 0) {
+                            Text("AMP").foregroundStyle(Theme.textPrimary)
+                            Text("IPTV").foregroundStyle(Theme.accent)
+                        }
+                        .font(.system(size: 34, weight: .heavy, design: .rounded))
+                    }
+                    Text("Scrie e-mailul tău. Cererea ajunge la administrator, iar după aprobare primești lista automat.")
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(Theme.silver)
+
+                    AppTextField(placeholder: "E-mail", text: $email,
+                                 systemImage: "envelope.fill",
+                                 keyboard: .emailAddress, submitLabel: .send) {
+                        app.submitEmail(email)
+                    }
+
+                    Button("Trimite cererea de activare") {
+                        app.submitEmail(email)
+                    }
+                    .buttonStyle(PrimaryButtonStyle(
+                        enabled: !email.trimmingCharacters(in: .whitespaces).isEmpty))
+                    .disabled(email.trimmingCharacters(in: .whitespaces).isEmpty)
+
+                    Text("Device ID: \(app.deviceId)")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.silverDim)
+                        .textSelection(.enabled)
+                        .multilineTextAlignment(.center)
+                    Spacer(minLength: 24)
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(email.trimmingCharacters(in: .whitespaces).isEmpty)
-                Text("Device ID: \(app.deviceId)")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-                Spacer()
+                .padding(.horizontal, 24)
             }
-            .padding()
         }
     }
 }
@@ -79,27 +159,38 @@ struct WaitingView: View {
     let message: String
 
     var body: some View {
-        VStack(spacing: 20) {
-            Spacer()
-            ProgressView()
-                .controlSize(.large)
-            Text(title).font(.title2.bold())
-            Text(message)
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
-            if let email = app.ownerEmail {
-                Text("Cont: \(email)").font(.subheadline)
+        ZStack {
+            AppBackground()
+            VStack(spacing: 20) {
+                Spacer()
+                AmpLogo(markSize: 56, wordmarkSize: 26)
+                ProgressView()
+                    .controlSize(.large)
+                    .tint(Theme.accent)
+                Text(title)
+                    .font(.title2.bold())
+                    .foregroundStyle(Theme.textPrimary)
+                Text(message)
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(Theme.silver)
+                if let email = app.ownerEmail {
+                    Text("Cont: \(email)")
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.silver)
+                }
+                Text("Device ID: \(app.deviceId)")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.silverDim)
+                    .textSelection(.enabled)
+                    .multilineTextAlignment(.center)
+                Button("Verifică acum") { app.checkNow() }
+                    .buttonStyle(PrimaryButtonStyle())
+                Button("Schimbă e-mailul") { app.changeEmail() }
+                    .foregroundStyle(Theme.silver)
+                Spacer()
             }
-            Text("Device ID: \(app.deviceId)")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .textSelection(.enabled)
-            Button("Verifică acum") { app.checkNow() }
-                .buttonStyle(.borderedProminent)
-            Button("Schimbă e-mailul") { app.changeEmail() }
-            Spacer()
+            .padding(.horizontal, 24)
         }
-        .padding()
     }
 }
 
@@ -109,236 +200,216 @@ struct StatusView: View {
     var showSpinner = false
 
     var body: some View {
-        VStack(spacing: 20) {
-            Spacer()
-            if showSpinner { ProgressView().controlSize(.large) }
-            Text(title).font(.title.bold())
-            Text(message).foregroundStyle(.secondary)
-            Spacer()
+        ZStack {
+            AppBackground()
+            VStack(spacing: 20) {
+                Spacer()
+                AmpLogo(markSize: 64, showWordmark: false)
+                Text(title)
+                    .font(.title.bold())
+                    .foregroundStyle(Theme.textPrimary)
+                if showSpinner {
+                    ProgressView()
+                        .controlSize(.large)
+                        .tint(Theme.accent)
+                }
+                Text(message)
+                    .foregroundStyle(Theme.silver)
+                    .multilineTextAlignment(.center)
+                Spacer()
+            }
+            .padding(.horizontal, 24)
         }
-        .padding()
     }
 }
 
-// MARK: - Meniul principal
+// MARK: - Shell principal: bară jos plutitoare + mini-player
 
 struct MainTabView: View {
-    var body: some View {
-        TabView {
-            ChannelListView(section: .live)
-                .tabItem { Label(Section.live.title, systemImage: Section.live.systemImage) }
-            ChannelListView(section: .movies)
-                .tabItem { Label(Section.movies.title, systemImage: Section.movies.systemImage) }
-            ChannelListView(section: .series)
-                .tabItem { Label(Section.series.title, systemImage: Section.series.systemImage) }
-            FavoritesView()
-                .tabItem { Label("Favorite", systemImage: "star.fill") }
-            SearchView()
-                .tabItem { Label("Căutare", systemImage: "magnifyingglass") }
-            SettingsView()
-                .tabItem { Label("Setări", systemImage: "gearshape.fill") }
-        }
-    }
-}
-
-struct ChannelListView: View {
     @EnvironmentObject var app: AppState
-    let section: Section
-    @State private var selectedGroup: String?
-    @State private var searchText = ""
-
-    private var sectionChannels: [Channel] {
-        app.channels.filter { $0.section == section }
-    }
-
-    private var groups: [String] {
-        var seen = Set<String>()
-        return sectionChannels.compactMap { channel in
-            seen.insert(channel.group).inserted ? channel.group : nil
-        }
-    }
-
-    private var visible: [Channel] {
-        sectionChannels.filter { channel in
-            (selectedGroup == nil || channel.group == selectedGroup) &&
-            (searchText.isEmpty ||
-             channel.name.localizedCaseInsensitiveContains(searchText))
-        }
-    }
+    @State private var selectedTab: AppTab = .home
+    @State private var showAddPlaylist = false
+    @State private var homePath: [Route] = []
+    @State private var catalogPath: [Route] = []
+    @State private var favoritesPath: [Route] = []
+    @State private var searchPath: [Route] = []
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                if groups.count > 1 {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            groupChip(title: "Toate", group: nil)
-                            ForEach(groups, id: \.self) { group in
-                                groupChip(title: group, group: group)
-                            }
-                        }
-                        .padding(.horizontal)
-                        .padding(.vertical, 8)
+        ZStack(alignment: .bottom) {
+            AppBackground()
+
+            ZStack {
+                tabStack(path: $homePath) {
+                    HomeView(showAddPlaylist: $showAddPlaylist,
+                             openRoute: { homePath.append($0) })
+                }
+                .opacity(selectedTab == .home ? 1 : 0)
+                .allowsHitTesting(selectedTab == .home)
+
+                tabStack(path: $catalogPath) {
+                    CatalogView(openRoute: { catalogPath.append($0) })
+                }
+                .opacity(selectedTab == .catalog ? 1 : 0)
+                .allowsHitTesting(selectedTab == .catalog)
+
+                tabStack(path: $favoritesPath) {
+                    FavoritesView(openRoute: { favoritesPath.append($0) },
+                                  goToCatalog: { selectedTab = .catalog })
+                }
+                .opacity(selectedTab == .favorites ? 1 : 0)
+                .allowsHitTesting(selectedTab == .favorites)
+
+                tabStack(path: $searchPath) {
+                    SearchView(openRoute: { searchPath.append($0) })
+                }
+                .opacity(selectedTab == .search ? 1 : 0)
+                .allowsHitTesting(selectedTab == .search)
+            }
+
+            VStack(spacing: 10) {
+                if !isPlayerOpen {
+                    MiniPlayerView(playback: app.playback) { channel in
+                        openPlayer(channel)
                     }
                 }
-                channelList(visible, emptyText: "Niciun canal aici încă.")
+                floatingTabBar
             }
-            .navigationTitle(section.title)
-            .searchable(text: $searchText, prompt: "Caută canal")
+            .padding(.horizontal, 16)
+            .padding(.bottom, 10)
+        }
+        .sheet(isPresented: $showAddPlaylist) {
+            AddPlaylistView()
+                .environmentObject(app)
         }
     }
 
-    private func groupChip(title: String, group: String?) -> some View {
-        Button(title) { selectedGroup = group }
-            .buttonStyle(.bordered)
-            .tint(selectedGroup == group ? .blue : .gray)
-    }
-}
-
-struct FavoritesView: View {
-    @EnvironmentObject var app: AppState
-
-    var body: some View {
-        NavigationStack {
-            channelList(
-                app.channels.filter { app.isFavorite($0) },
-                emptyText: "Nu ai favorite încă. Apasă steaua la un canal.")
-                .navigationTitle("Favorite")
+    private func tabStack<Content: View>(
+        path: Binding<[Route]>,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        NavigationStack(path: path) {
+            content()
+                .navigationDestination(for: Route.self) { route in
+                    RouteDestinationView(route: route, path: path)
+                }
         }
     }
-}
 
-struct SearchView: View {
-    @EnvironmentObject var app: AppState
-    @State private var searchText = ""
+    /// Mini-playerul se ascunde cât timp ecranul de redare e deschis.
+    private var isPlayerOpen: Bool {
+        let path: [Route]
+        switch selectedTab {
+        case .home: path = homePath
+        case .catalog: path = catalogPath
+        case .favorites: path = favoritesPath
+        case .search: path = searchPath
+        }
+        if case .player = path.last { return true }
+        return false
+    }
 
-    var body: some View {
-        NavigationStack {
-            channelList(
-                searchText.isEmpty ? [] : app.channels.filter {
-                    $0.name.localizedCaseInsensitiveContains(searchText)
-                },
-                emptyText: searchText.isEmpty
-                    ? "Scrie numele canalului, filmului sau serialului."
-                    : "Niciun rezultat.")
-                .navigationTitle("Căutare")
-                .searchable(text: $searchText, prompt: "Caută în toată lista")
+    /// Deschide playerul în tab-ul curent (din mini-player).
+    private func openPlayer(_ channel: Channel) {
+        switch selectedTab {
+        case .home:
+            if homePath.last != .player(channel) { homePath.append(.player(channel)) }
+        case .catalog:
+            if catalogPath.last != .player(channel) { catalogPath.append(.player(channel)) }
+        case .favorites:
+            if favoritesPath.last != .player(channel) { favoritesPath.append(.player(channel)) }
+        case .search:
+            if searchPath.last != .player(channel) { searchPath.append(.player(channel)) }
         }
     }
-}
 
-/// Listă de canale reutilizabilă, cu redare la apăsare.
-@ViewBuilder
-func channelList(_ channels: [Channel], emptyText: String) -> some View {
-    if channels.isEmpty {
-        VStack(spacing: 12) {
-            Spacer()
-            Image(systemName: "tv.slash")
-                .font(.system(size: 40))
-                .foregroundStyle(.secondary)
-            Text(emptyText)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            Spacer()
-        }
-        .padding()
-    } else {
-        List(channels) { channel in
-            NavigationLink {
-                PlayerView(channel: channel)
-            } label: {
-                ChannelRow(channel: channel)
-            }
-        }
-        .listStyle(.plain)
-    }
-}
+    private var floatingTabBar: some View {
+        HStack(spacing: 0) {
+            tabButton(.home)
+            tabButton(.catalog)
 
-struct ChannelRow: View {
-    @EnvironmentObject var app: AppState
-    let channel: Channel
-
-    var body: some View {
-        HStack(spacing: 12) {
-            AsyncImage(url: channel.logo.flatMap(URL.init(string:))) { image in
-                image.resizable().scaledToFit()
-            } placeholder: {
-                Image(systemName: "tv")
-                    .foregroundStyle(.secondary)
-            }
-            .frame(width: 56, height: 40)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(channel.name)
-                    .lineLimit(2)
-                Text(channel.group)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Spacer()
             Button {
-                app.toggleFavorite(channel)
+                showAddPlaylist = true
             } label: {
-                Image(systemName: app.isFavorite(channel) ? "star.fill" : "star")
-                    .foregroundStyle(app.isFavorite(channel) ? .yellow : .secondary)
+                Image(systemName: "plus")
+                    .font(.system(size: 24, weight: .bold))
+                    .foregroundStyle(Theme.onAccent)
+                    .frame(width: 56, height: 56)
+                    .background(Circle().fill(Theme.accentGradient))
+                    .overlay(Circle().stroke(Theme.silver, lineWidth: 1.5))
+                    .shadow(color: Theme.accent.opacity(0.45), radius: 10, y: 3)
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity)
+            .offset(y: -14)
+            .accessibilityLabel("Adaugă playlist")
+
+            tabButton(.favorites)
+            tabButton(.search)
         }
-        .padding(.vertical, 4)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .fill(Theme.surface.opacity(0.96)))
+        .overlay(
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .stroke(Theme.silverBorder, lineWidth: 1))
+        .shadow(color: Color.black.opacity(0.4), radius: 16, y: 6)
+    }
+
+    private func tabButton(_ tab: AppTab) -> some View {
+        let selected = selectedTab == tab
+        return Button {
+            selectedTab = tab
+        } label: {
+            VStack(spacing: 3) {
+                Image(systemName: tab.systemImage)
+                    .font(.system(size: 20, weight: .semibold))
+                Text(tab.title)
+                    .font(.caption2.weight(selected ? .bold : .medium))
+            }
+            .foregroundStyle(selected ? Theme.accent : Theme.silverDim)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(selected ? Theme.accentSoft : Color.clear))
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(selected ? Theme.silverBorder : Color.clear, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(tab.title)
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 }
 
-// MARK: - Setări
-
-struct SettingsView: View {
+/// Destinațiile comune tuturor tab-urilor.
+struct RouteDestinationView: View {
     @EnvironmentObject var app: AppState
-    @State private var confirmReset = false
+    let route: Route
+    @Binding var path: [Route]
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section("Cont") {
-                    if let email = app.ownerEmail {
-                        LabeledContent("E-mail", value: email)
-                    }
-                    LabeledContent("Device ID", value: app.deviceId)
-                        .textSelection(.enabled)
-                    LabeledContent("Canale", value: "\(app.channels.count)")
-                }
-                Section("Listă") {
-                    Button {
-                        Task { await app.refreshFromServer() }
-                    } label: {
-                        HStack {
-                            Text("Reîmprospătează lista de pe server")
-                            if app.isRefreshing {
-                                Spacer()
-                                ProgressView()
-                            }
-                        }
-                    }
-                    .disabled(app.isRefreshing)
-                }
-                Section("Activare") {
-                    Button("Schimbă e-mailul") { app.changeEmail() }
-                    Button("Resetează activarea", role: .destructive) {
-                        confirmReset = true
-                    }
-                }
-                Section {
-                    Text("AMPIPTV pentru iPhone. Lista vine automat din panoul administratorului.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .navigationTitle("Setări")
-            .confirmationDialog(
-                "Resetezi activarea? Vei avea nevoie de o aprobare nouă de la administrator.",
-                isPresented: $confirmReset, titleVisibility: .visible) {
-                Button("Resetează", role: .destructive) { app.resetActivation() }
-                Button("Anulează", role: .cancel) {}
-            }
+        switch route {
+        case .group(let name, let section):
+            GroupChannelsView(groupName: name, section: section,
+                              openRoute: { path.append($0) })
+        case .player(let channel):
+            PlayerView(playback: app.playback, channel: channel)
+        case .mostWatched:
+            MostWatchedView(openRoute: { path.append($0) })
+        case .settings:
+            SettingsView()
         }
+    }
+}
+
+/// Padding de jos pentru conținut, ca bara plutitoare și mini-playerul
+/// să nu acopere ultimele rânduri.
+struct BottomBarSpacer: View {
+    var body: some View {
+        Color.clear.frame(height: 150)
     }
 }

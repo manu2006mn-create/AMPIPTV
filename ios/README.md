@@ -10,17 +10,35 @@ aprobă și pune lista din panou, iar aplicația primește lista automat.
 - Ecran „În așteptarea aprobării” cu Device ID, verificare automată la
   8 secunde și buton „Verifică acum”
 - După aprobare, lista pusă din panou se descarcă automat
-- Meniuri: TV în direct, Filme, Seriale, Favorite, Căutare, Setări
-- Categorii din `group-title`, canale cu logo, căutare, favorite
-- Player AVPlayer fullscreen pentru HLS, cu antete User-Agent/Referer
-  din playlist
+- Design albastru profund + argintiu: splash cu logo AMPIPTV centrat,
+  bară jos plutitoare rotunjită (Acasă, Catalog, buton + mare în mijloc,
+  Favorite, Căutare), carduri albastre cu colțuri rotunjite
+- Acasă: logo mic + selector playlist (lista din panou / cont, sau
+  playlistul personalizat) + setări/cont, „Cele mai vizionate” cu carduri
+  orizontale și „Vezi tot” (istoric local: număr de redări + ultima dată;
+  fără istoric se arată „Recomandate”), „Grupuri de canale” cu număr de
+  elemente
+- Catalog: tab-uri Canale / Filme / Seriale (cel selectat subliniat),
+  căutare după numele grupului, lista grupurilor cu număr de elemente
+- Butonul +: „Adaugă playlist” M3U după URL, ca opțiune secundară după
+  aprobare; nu înlocuiește lista din panou (fișier separat, comutare din
+  selectorul de pe Acasă)
+- Favorite: „Canale (n)”, stare goală cu ilustrație SF Symbol;
+  Căutare: canale + grupuri după nume
+- Lista canalelor unui grup: rânduri albastre, logo pătrat rotunjit,
+  stea de favorit (toggle)
+- Player AVPlayer pentru HLS, cu antete User-Agent/Referer din playlist:
+  video sus, controale, grup + logo + nume, buton de favorit, secțiune
+  „Program” cu „Program indisponibil” (fără EPG), mini-player jos la
+  revenirea în listă (redarea continuă, atingerea redeschide playerul)
 - Setări: cont + Device ID, reîmprospătare listă de pe server,
   schimbare e-mail, resetare activare
 - Mesaje clare: abonament inactiv/expirat, dispozitiv dezactivat,
   aprobat dar fără listă încă, erori de rețea
 
-Cheia dispozitivului stă în Keychain; e-mailul, aprobarea și favoritele
-în UserDefaults; playlistul într-un fișier privat al aplicației.
+Cheia dispozitivului stă în Keychain; e-mailul, aprobarea, favoritele și
+istoricul „Cele mai vizionate” în UserDefaults; playlistul din panou și
+cel personalizat în fișiere private separate ale aplicației.
 Streamurile IPTV sunt adesea `http`, de aceea aplicația are excepția
 ATS `NSAllowsArbitraryLoads` — fără ea AVPlayer refuză canalele http.
 
@@ -69,7 +87,8 @@ publică `AMPIPTV.ipa` în release-ul `ios-test`, cu link direct.
   în CI (GitHub Actions, macOS) la primul push.
 - IPA-ul din CI e **nesemnat**; AltStore/SideStore îl semnează cu
   Apple ID-ul tău la instalare.
-- Fără EPG, Xtream, playlisturi multiple sau control parental deocamdată,
-  ca la aplicația Android.
+- Fără EPG (secțiunea „Program” spune onest „Program indisponibil”),
+  Xtream sau control parental deocamdată. Singurul playlist în plus față
+  de lista din panou e cel M3U adăugat manual cu butonul +, după aprobare.
 - Unele streamuri cu codecuri neacceptate de AVPlayer (de ex. anumite
   MKV/HEVC) pot să nu pornească pe iPhone, chiar dacă merg pe Android.
