@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   build-ios:
-   runs-on: macos-15 în runs-on: macos-15-intel
+  macos-15-intel
     steps:
       - name: Checkout
         uses: actions/checkout@v4
