@@ -1,0 +1,156 @@
+package com.ampiptv.app
+
+enum class Section { LIVE, MOVIES, SERIES }
+
+data class Channel(
+    val name: String,
+    val url: String,
+    val group: String,
+    val logo: String?,
+    val tvgId: String?,
+    val section: Section,
+    val userAgent: String? = null,
+    val referer: String? = null
+) {
+    /** Cheie stabilă pentru favorite, fără a depinde doar de tvg-id. */
+    val favoriteKey: String get() = (name.lowercase() + "|" + url).hashCode().toString()
+}
+
+/**
+ * Parser M3U robust, fără dependențe Android (testabil unitar).
+ * - atribute #EXTINF: tvg-id, tvg-name, tvg-logo, group-title (cu sau fără ghilimele)
+ * - numele canalului: după prima virgulă aflată în afara ghilimelelor
+ * - #EXTGRP ca grup implicit, #EXTVLCOPT pentru User-Agent/Referer
+ * - ordinea din playlist este păstrată
+ */
+object M3uParser {
+
+    private val attrRegex = Regex("""([\w-]+)\s*=\s*(?:"([^"]*)"|([^\s,]+))""")
+    private val episodeRegex = Regex("""(?i)\bS\d{1,2}\s?E\d{1,3}\b""")
+
+    fun parse(content: String): List<Channel> {
+        val channels = mutableListOf<Channel>()
+        var pendingAttrs: Map<String, String> = emptyMap()
+        var pendingName: String? = null
+        var pendingGroup: String? = null
+        var pendingUserAgent: String? = null
+        var pendingReferer: String? = null
+        var hasPending = false
+
+        for (rawLine in content.lineSequence()) {
+            val line = rawLine.trim().trimStart('\uFEFF')
+            if (line.isEmpty()) continue
+            when {
+                line.startsWith("#EXTINF", ignoreCase = true) -> {
+                    val rest = line.substringAfter(':', "")
+                    val comma = commaOutsideQuotes(rest)
+                    val head = if (comma >= 0) rest.substring(0, comma) else rest
+                    pendingName = if (comma >= 0) rest.substring(comma + 1).trim() else null
+                    pendingAttrs = attrRegex.findAll(head).associate { m ->
+                        m.groupValues[1].lowercase() to
+                            (m.groupValues[2].ifEmpty { m.groupValues[3] })
+                    }
+                    pendingGroup = null
+                    pendingUserAgent = null
+                    pendingReferer = null
+                    hasPending = true
+                }
+                line.startsWith("#EXTGRP:", ignoreCase = true) -> {
+                    pendingGroup = line.substringAfter(':').trim()
+                }
+                line.startsWith("#EXTVLCOPT:", ignoreCase = true) -> {
+                    val opt = line.substringAfter(':').trim()
+                    val key = opt.substringBefore('=').trim().lowercase()
+                    val value = opt.substringAfter('=', "").trim()
+                    when (key) {
+                        "http-user-agent" -> pendingUserAgent = value
+                        "http-referrer", "http-referer" -> pendingReferer = value
+                    }
+                }
+                line.startsWith("#") -> Unit // alte directive: ignorate
+                else -> {
+                    val url = line
+                    if (!hasPending) {
+                        // URL fără #EXTINF: îl păstrăm cu nume derivat din adresă.
+                        channels += makeChannel(
+                            name = url.substringAfterLast('/').substringBefore('?')
+                                .ifBlank { "Canal" },
+                            url = url, attrs = emptyMap(), group = null,
+                            userAgent = null, referer = null
+                        )
+                    } else {
+                        val name = pendingName?.ifBlank { null }
+                            ?: pendingAttrs["tvg-name"]?.ifBlank { null }
+                            ?: "Canal"
+                        channels += makeChannel(
+                            name = name, url = url, attrs = pendingAttrs,
+                            group = pendingGroup,
+                            userAgent = pendingUserAgent, referer = pendingReferer
+                        )
+                    }
+                    hasPending = false
+                    pendingAttrs = emptyMap()
+                    pendingName = null
+                    pendingGroup = null
+                    pendingUserAgent = null
+                    pendingReferer = null
+                }
+            }
+        }
+        return channels
+    }
+
+    private fun makeChannel(
+        name: String,
+        url: String,
+        attrs: Map<String, String>,
+        group: String?,
+        userAgent: String?,
+        referer: String?
+    ): Channel {
+        val finalGroup = attrs["group-title"]?.ifBlank { null }
+            ?: group?.ifBlank { null }
+            ?: "General"
+        return Channel(
+            name = name,
+            url = url,
+            group = finalGroup,
+            logo = attrs["tvg-logo"]?.ifBlank { null },
+            tvgId = attrs["tvg-id"]?.ifBlank { null },
+            section = classify(name, finalGroup, url),
+            userAgent = userAgent,
+            referer = referer
+        )
+    }
+
+    /** Separare Live / Filme / Seriale după grup, nume și extensie. */
+    fun classify(name: String, group: String, url: String): Section {
+        val g = group.lowercase()
+        val n = name.lowercase()
+        val path = url.substringBefore('?').lowercase()
+        val isVodFile = path.endsWith(".mp4") || path.endsWith(".mkv") ||
+            path.endsWith(".avi") || path.endsWith(".mov") || path.endsWith(".wmv")
+
+        val seriesWords = listOf("seriale", "series", "serial", "sezon", "season")
+        val movieWords = listOf("filme", "movies", "movie", "film", "vod", "cinema")
+
+        if (episodeRegex.containsMatchIn(name)) return Section.SERIES
+        if (seriesWords.any { g.contains(it) }) return Section.SERIES
+        if (movieWords.any { g.contains(it) }) return Section.MOVIES
+        if (isVodFile) {
+            return if (seriesWords.any { n.contains(it) }) Section.SERIES else Section.MOVIES
+        }
+        return Section.LIVE
+    }
+
+    private fun commaOutsideQuotes(s: String): Int {
+        var inQuotes = false
+        for (i in s.indices) {
+            when (s[i]) {
+                '"' -> inQuotes = !inQuotes
+                ',' -> if (!inQuotes) return i
+            }
+        }
+        return -1
+    }
+}
