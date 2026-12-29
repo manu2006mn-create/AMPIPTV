@@ -1,4 +1,4 @@
-name: Build Android APK
+ame: Build Android APK
 
 on:
   push:
@@ -45,6 +45,17 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
 
+      - name: Automatic versionCode + version file for in-app update
+        run: |
+          set -e
+          CODE=$(( ${{ github.run_number }} + 1000 ))
+          NAME=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | head -1 | cut -d'"' -f2)
+          sed -i "s/versionCode = [0-9]*/versionCode = $CODE/" app/build.gradle.kts
+          grep -n "versionCode\|versionName" app/build.gradle.kts
+          mkdir -p dist
+          printf '{"versionCode": %s, "versionName": "%s"}\n' "$CODE" "$NAME" > dist/version-android.json
+          cat dist/version-android.json
+
       - name: Unit tests (parser M3U)
         run: gradle testDebugUnitTest --stacktrace
 
@@ -85,8 +96,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create test-aplicatie-noua dist/*.apk \
+          gh release create test-aplicatie-noua dist/*.apk dist/version-android.json \
             --title "AMPIPTV aplicatie noua - test" \
             --notes "APK de test AMPIPTV. AMPIPTV-universal.apk merge pe toate: stick Fire TV, televizor, telefon Android si emulator. Variantele pe arhitectura raman ca alternativa mai mica." \
             --prerelease \
-          || gh release upload test-aplicatie-noua dist/*.apk --clobber
+          || gh release upload test-aplicatie-noua dist/*.apk dist
