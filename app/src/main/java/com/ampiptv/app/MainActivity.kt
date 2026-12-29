@@ -75,7 +75,15 @@ class MainActivity : AppCompatActivity() {
     private var playerList: List<Channel> = emptyList()
     private var playerIndex: Int = 0
     private var playerTitle: TextView? = null
+    private var playerOverlay: View? = null
     private var playerReturn: Screen = Screen.HOME
+
+    /** Ascunde overlay-ul cu numele canalului după câteva secunde de redare. */
+    private val hideOverlayRunnable = Runnable {
+        playerOverlay?.animate()?.alpha(0f)?.setDuration(300)?.withEndAction {
+            playerOverlay?.visibility = View.GONE
+        }?.start()
+    }
 
     /** Canalul focalizat într-o listă, pentru tasta galbenă / F în afara playerului. */
     private var focusedChannel: Channel? = null
@@ -1281,7 +1289,7 @@ class MainActivity : AppCompatActivity() {
                 .show()
         }
         content.addView(label(
-            "În player: Sus/Jos schimbă canalul, OK arată comenzile, " +
+            "În player: Sus/Jos schimbă canalul, OK arată temporar numele canalului și comenzile, " +
                 "Back te întoarce la listă, tasta galbenă sau F pune la favorite. " +
                 "În liste, ține apăsat OK pe un canal pentru favorite.",
             15f, textDim
@@ -1324,6 +1332,7 @@ class MainActivity : AppCompatActivity() {
         }
         val title = label("", 24f, textMain, bold = true)
         playerTitle = title
+        playerOverlay = overlay
         overlay.addView(title)
         overlay.addView(label("Program indisponibil", 15f, silver))
         frame.addView(overlay)
@@ -1345,6 +1354,7 @@ class MainActivity : AppCompatActivity() {
         store.recordPlay(channel.favoriteKey)
         val star = if (channel.favoriteKey in favorites) "  ★" else ""
         playerTitle?.text = "${playerIndex + 1}. ${channel.name}$star"
+        showPlayerOverlay()
 
         val headers = mutableMapOf<String, String>()
         channel.referer?.let { headers["Referer"] = it }
@@ -1360,10 +1370,27 @@ class MainActivity : AppCompatActivity() {
         exo.playWhenReady = true
     }
 
+    /**
+     * Arată numele canalului/programului, apoi îl ascunde automat după
+     * ~4 secunde, ca imaginea să rămână curată. Reapare la OK/Info și la
+     * schimbarea canalului.
+     */
+    private fun showPlayerOverlay() {
+        val overlay = playerOverlay ?: return
+        main.removeCallbacks(hideOverlayRunnable)
+        overlay.animate().cancel()
+        overlay.visibility = View.VISIBLE
+        overlay.alpha = 1f
+        main.postDelayed(hideOverlayRunnable, 4_000)
+    }
+
     private fun releasePlayer() {
+        main.removeCallbacks(hideOverlayRunnable)
+        playerOverlay?.animate()?.cancel()
         player?.release()
         player = null
         playerTitle = null
+        playerOverlay = null
     }
 
     private fun exitPlayer() {
@@ -1386,6 +1413,7 @@ class MainActivity : AppCompatActivity() {
         val nowFavorite = toggleFavorite(channel)
         val star = if (nowFavorite) "  ★" else ""
         playerTitle?.text = "${playerIndex + 1}. ${channel.name}$star"
+        showPlayerOverlay()
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -1401,6 +1429,13 @@ class MainActivity : AppCompatActivity() {
                     }
                     KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
                         startChannel(playerIndex + 1); return true
+                    }
+                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
+                    KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_INFO,
+                    KeyEvent.KEYCODE_MENU -> {
+                        // Arată temporar numele canalului; comenzile playerului
+                        // rămân gestionate de PlayerView (nu consumăm tasta).
+                        showPlayerOverlay()
                     }
                     else -> if (isFavoriteKey) {
                         toggleFavoriteCurrent(); return true
