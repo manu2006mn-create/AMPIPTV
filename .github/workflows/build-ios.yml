@@ -1,0 +1,99 @@
+name: Build iOS IPA
+
+# Proiectul iOS stă în subfolderul ios/ al repo-ului AMPIPTV.
+# Acest fișier se pune manual în .github/workflows/build-ios.yml (rădăcina repo-ului).
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "ios/**"
+      - ".github/workflows/build-ios.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios:
+    runs-on: macos-14
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Generate app icon if missing
+        run: |
+          ICON="ios/AMPIPTV/Assets.xcassets/AppIcon.appiconset/icon-1024.png"
+          if [ ! -f "$ICON" ]; then
+            python3 - "$ICON" <<'PYEOF'
+          import struct, sys, zlib
+          w = h = 1024
+          raw = b"".join(b"\x00" + bytes((30, 90, 200)) * w for _ in range(h))
+          def chunk(tag, data):
+              c = struct.pack(">I", len(data)) + tag + data
+              return c + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
+          png = b"\x89PNG\r\n\x1a\n"
+          png += chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+          png += chunk(b"IDAT", zlib.compress(raw))
+          png += chunk(b"IEND", b"")
+          open(sys.argv[1], "wb").write(png)
+          PYEOF
+          fi
+          ls -lh "$ICON"
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Run unit tests (parser M3U)
+        working-directory: ios
+        run: |
+          xcodebuild test \
+            -project AMPIPTV.xcodeproj \
+            -scheme AMPIPTV \
+            -destination "platform=iOS Simulator,name=iPhone 15" \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Build app without signing
+        working-directory: ios
+        run: |
+          xcodebuild build \
+            -project AMPIPTV.xcodeproj \
+            -scheme AMPIPTV \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO
+
+      - name: Package unsigned IPA for AltStore/SideStore
+        working-directory: ios
+        run: |
+          APP_PATH=$(find build/Build/Products -name "AMPIPTV.app" -path "*Release-iphoneos*" | head -n 1)
+          echo "App: $APP_PATH"
+          test -n "$APP_PATH"
+          mkdir -p Payload dist
+          cp -R "$APP_PATH" Payload/
+          zip -qry dist/AMPIPTV.ipa Payload
+          ls -lh dist
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ampiptv-ios-ipa
+          path: ios/dist/AMPIPTV.ipa
+          if-no-files-found: error
+
+      - name: Publish test release with direct IPA link
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create ios-test ios/dist/AMPIPTV.ipa \
+            --title "AMPIPTV iOS test" \
+            --notes "IPA nesemnat pentru test pe iPhone prin AltStore/SideStore. Activare prin e-mail, lista vine din panoul administratorului." \
+            --prerelease \
+          || gh release upload ios-test ios/dist/AMPIPTV.ipa --clobber
