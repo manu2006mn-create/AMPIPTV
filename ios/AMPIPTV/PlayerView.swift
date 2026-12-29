@@ -165,6 +165,33 @@ final class PlaybackController: ObservableObject {
     }
 }
 
+/// Strat video propriu (AVPlayerLayer), fără controalele native ale
+/// VideoPlayer din SwiftUI: gesturile (tap / dublu-tap fullscreen) sunt
+/// ale noastre. Primește aceeași instanță AVPlayer din PlaybackController,
+/// deci trecerea inline <-> fullscreen nu repornește streamul.
+struct PlayerLayerView: UIViewRepresentable {
+    let player: AVPlayer
+
+    final class LayerView: UIView {
+        override class var layerClass: AnyClass { AVPlayerLayer.self }
+        var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+    }
+
+    func makeUIView(context: Context) -> LayerView {
+        let view = LayerView()
+        view.backgroundColor = .black
+        view.playerLayer.videoGravity = .resizeAspect
+        view.playerLayer.player = player
+        return view
+    }
+
+    func updateUIView(_ uiView: LayerView, context: Context) {
+        if uiView.playerLayer.player !== player {
+            uiView.playerLayer.player = player
+        }
+    }
+}
+
 /// Ecranul de redare: video sus, grup + logo + nume, buton de favorit și
 /// secțiunea „Program” cu EPG real (acum/urmează + ziua), subtitrări/audio.
 /// La revenirea în listă redarea NU se oprește: continuă în mini-player.
@@ -179,6 +206,7 @@ struct PlayerView: View {
     @State private var hideOverlayTask: Task<Void, Never>?
     @State private var showSubtitlePicker = false
     @State private var showAudioPicker = false
+    @State private var isFullscreen = false
 
     var body: some View {
         ZStack {
@@ -299,6 +327,14 @@ struct PlayerView: View {
             hideOverlayTask?.cancel()
             hideOverlayTask = nil
         }
+        .fullScreenCover(isPresented: $isFullscreen,
+                         onDismiss: { OrientationController.request(.portrait) }) {
+            FullscreenPlayerView(playback: playback, channel: channel,
+                                 programmeText: overlayProgrammeText) {
+                isFullscreen = false
+            }
+            .environmentObject(app)
+        }
         .confirmationDialog("Subtitrări", isPresented: $showSubtitlePicker,
                             titleVisibility: .visible) {
             Button("Fără subtitrare") { playback.selectSubtitle(nil) }
@@ -355,7 +391,7 @@ struct PlayerView: View {
                 .fill(Color.black)
             if let player = playback.player,
                playback.channel?.favoriteKey == channel.favoriteKey {
-                VideoPlayer(player: player)
+                PlayerLayerView(player: player)
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             } else if playback.channel == nil {
                 // Redare oprită (sau URL invalid): buton de repornire,
@@ -414,8 +450,38 @@ struct PlayerView: View {
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .stroke(Theme.silverBorder, lineWidth: 1))
-        .simultaneousGesture(
-            TapGesture().onEnded { showOverlayTemporarily() })
+        .overlay(alignment: .bottomTrailing) {
+            if playback.player != nil,
+               playback.channel?.favoriteKey == channel.favoriteKey {
+                Button {
+                    enterFullscreen()
+                } label: {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.headline)
+                        .foregroundStyle(Theme.textPrimary)
+                        .frame(width: 44, height: 44)
+                        .background(Circle().fill(Theme.background.opacity(0.72)))
+                        .overlay(Circle().stroke(Theme.silverBorder, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .padding(10)
+                .accessibilityLabel("Ecran complet")
+            }
+        }
+        .contentShape(Rectangle())
+        .gesture(
+            TapGesture(count: 2).onEnded { enterFullscreen() }
+                .exclusively(before: TapGesture(count: 1)
+                    .onEnded { showOverlayTemporarily() }))
+    }
+
+    /// Dublu-tap sau butonul de fullscreen: rotire în landscape și
+    /// prezentarea playerului pe tot ecranul, cu același AVPlayer.
+    private func enterFullscreen() {
+        guard playback.player != nil,
+              playback.channel?.favoriteKey == channel.favoriteKey else { return }
+        OrientationController.request(.landscape)
+        isFullscreen = true
     }
 
     private var programSection: some View {
@@ -534,6 +600,129 @@ struct PlayerView: View {
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .stroke(Theme.silverBorder.opacity(0.5), lineWidth: 1))
+    }
+}
+
+/// Playerul pe tot ecranul (landscape): același AVPlayer, deci redarea
+/// continuă fără întrerupere. Dublu-tap sau butonul de ieșire revine la
+/// pagina canalului. Controalele minime dispar singure după ~4 secunde;
+/// un tap le arată din nou.
+struct FullscreenPlayerView: View {
+    @EnvironmentObject var app: AppState
+    @ObservedObject var playback: PlaybackController
+    let channel: Channel
+    let programmeText: String
+    let onExit: () -> Void
+
+    @State private var showControls = true
+    @State private var hideTask: Task<Void, Never>?
+    @State private var showSubtitlePicker = false
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            if let player = playback.player {
+                PlayerLayerView(player: player)
+                    .ignoresSafeArea()
+            }
+            if showControls {
+                controls
+                    .transition(.opacity)
+            }
+        }
+        .contentShape(Rectangle())
+        .gesture(
+            TapGesture(count: 2).onEnded { onExit() }
+                .exclusively(before: TapGesture(count: 1)
+                    .onEnded { showControlsTemporarily() }))
+        .statusBarHidden(true)
+        .persistentSystemOverlays(.hidden)
+        .onAppear { showControlsTemporarily() }
+        .onDisappear {
+            hideTask?.cancel()
+            hideTask = nil
+        }
+        .confirmationDialog("Subtitrări", isPresented: $showSubtitlePicker,
+                            titleVisibility: .visible) {
+            Button("Fără subtitrare") { playback.selectSubtitle(nil) }
+            ForEach(playback.subtitleTracks) { track in
+                Button(playback.selectedSubtitleIndex == track.id
+                       ? "✓ \(track.label)" : track.label) {
+                    playback.selectSubtitle(track.id)
+                }
+            }
+            Button("Anulează", role: .cancel) {}
+        } message: {
+            Text(playback.subtitleTracks.isEmpty
+                 ? "Fără subtitrări disponibile pentru acest canal."
+                 : "Alege pista de subtitrare.")
+        }
+    }
+
+    private var controls: some View {
+        VStack {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(channel.name)
+                        .font(.headline)
+                        .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
+                    Text(programmeText)
+                        .font(.caption)
+                        .foregroundStyle(Theme.silver)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Theme.background.opacity(0.72)))
+                Spacer(minLength: 0)
+                controlButton("arrow.down.right.and.arrow.up.left",
+                              label: "Ieși din ecran complet") { onExit() }
+            }
+            Spacer(minLength: 0)
+            HStack(spacing: 16) {
+                controlButton(playback.isPlaying ? "pause.fill" : "play.fill",
+                              label: playback.isPlaying ? "Pauză" : "Redă") {
+                    playback.togglePlayPause()
+                    showControlsTemporarily()
+                }
+                controlButton("captions.bubble", label: "Subtitrări") {
+                    Task {
+                        await playback.refreshTracks()
+                        showSubtitlePicker = true
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 16)
+    }
+
+    private func controlButton(_ systemImage: String, label: String,
+                               action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.title3)
+                .foregroundStyle(Theme.textPrimary)
+                .frame(width: 52, height: 52)
+                .background(Circle().fill(Theme.background.opacity(0.72)))
+                .overlay(Circle().stroke(Theme.silverBorder, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    private func showControlsTemporarily() {
+        hideTask?.cancel()
+        withAnimation(.easeInOut(duration: 0.25)) { showControls = true }
+        hideTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 0.3)) { showControls = false }
+        }
     }
 }
 
