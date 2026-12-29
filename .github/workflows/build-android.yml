@@ -16,6 +16,19 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Decode AMPIPTV logo (base64 -> PNG)
+        run: |
+          set -e
+          decode() { python3 -c 'import base64,sys; open(sys.argv[2],"wb").write(base64.b64decode(open(sys.argv[1]).read()))' "$1" "$2"; }
+          mkdir -p app/src/main/res/mipmap-xxxhdpi app/src/main/res/drawable-xxxhdpi app/src/main/res/drawable-nodpi
+          decode logo/icon.b64       app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+          decode logo/foreground.b64 app/src/main/res/drawable-xxxhdpi/ic_launcher_foreground.png
+          rm -f app/src/main/res/drawable/ic_launcher_foreground.xml
+          decode logo/banner.b64     app/src/main/res/drawable-nodpi/tv_banner.png
+          rm -f app/src/main/res/drawable/tv_banner.xml
+          decode logo/logo-ui.b64    app/src/main/res/drawable-nodpi/ic_logo_full.png
+          ls -lh app/src/main/res/mipmap-xxxhdpi/ic_launcher.png app/src/main/res/drawable-nodpi/tv_banner.png app/src/main/res/drawable-nodpi/ic_logo_full.png
+
       - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
