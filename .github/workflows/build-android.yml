@@ -1,7 +1,3 @@
-# ÎNLOCUIEȘTE MANUAL .github/workflows/build-android.yml cu acest fișier.
-# Diferență față de cel actual: versionCode automat (run_number + 1000) și
-# version-android.json publicat în release, ca actualizarea din aplicație
-# să vadă fiecare build nou fără creștere manuală de versiune.
 name: Build Android APK
 
 on:
