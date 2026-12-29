@@ -48,7 +48,13 @@ jobs:
       - name: Unit tests (parser M3U)
         run: gradle testDebugUnitTest --stacktrace
 
-      - name: Build release APKs (split pe ABI)
+      - name: Enable universal APK (toate ABI-urile intr-un singur fisier)
+        run: |
+          set -e
+          sed -i 's/isUniversalApk = false/isUniversalApk = true/' app/build.gradle.kts
+          grep -n "isUniversalApk" app/build.gradle.kts
+
+      - name: Build release APKs (universal + split pe ABI)
         run: gradle assembleRelease --stacktrace
 
       - name: Rename APKs with friendly names
@@ -57,6 +63,7 @@ jobs:
           find app/build/outputs/apk/release -name '*.apk' -print
           for f in app/build/outputs/apk/release/*.apk; do
             case "$f" in
+              *universal*) cp "$f" dist/AMPIPTV-universal.apk ;;
               *arm64-v8a*) cp "$f" dist/AMPIPTV-arm64.apk ;;
               *armeabi-v7a*) cp "$f" dist/AMPIPTV-arm.apk ;;
               *x86_64*) cp "$f" dist/AMPIPTV-x86_64.apk ;;
@@ -65,6 +72,7 @@ jobs:
             esac
           done
           ls -lh dist
+          test -f dist/AMPIPTV-universal.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -79,6 +87,6 @@ jobs:
         run: |
           gh release create test-aplicatie-noua dist/*.apk \
             --title "AMPIPTV aplicatie noua - test" \
-            --notes "APK de test AMPIPTV (aplicatia noua). AMPIPTV-arm.apk pentru stick Fire TV, AMPIPTV-x86_64.apk pentru emulatorul Android Studio." \
+            --notes "APK de test AMPIPTV. AMPIPTV-universal.apk merge pe toate: stick Fire TV, televizor, telefon Android si emulator. Variantele pe arhitectura raman ca alternativa mai mica." \
             --prerelease \
           || gh release upload test-aplicatie-noua dist/*.apk --clobber
