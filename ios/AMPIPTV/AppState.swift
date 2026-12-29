@@ -44,6 +44,8 @@ final class AppState: ObservableObject {
     /// Conținutul playlistului afișat acum (pentru sursa EPG url-tvg).
     private var currentPlaylistContent: String?
     private var epgLoading = false
+    private var accessCheckTask: Task<Void, Never>?
+    private var lastAccessCheck = Date.distantPast
 
     /// Playerul partajat: același AVPlayer în ecranul de redare și în
     /// mini-playerul de jos, ca redarea să continue la revenirea în listă.
@@ -79,6 +81,7 @@ final class AppState: ObservableObject {
                 phase = .ready
                 loadEpgInBackground()
                 checkForUpdate(manual: false)
+                startPeriodicAccessChecks()
                 Task { await refreshFromServer(silent: true) }
             } else {
                 phase = .working("Verific activarea…")
@@ -148,16 +151,13 @@ final class AppState: ObservableObject {
             phase = .ready
             stopPolling()
             loadEpgInBackground()
+            startPeriodicAccessChecks()
         case .waitingPlaylist:
             if phase != .ready { phase = .waitingPlaylist; startPolling() }
         case .active(let accessActive) where !accessActive:
-            store.isApprovedCached = false
-            phase = .inactive("Abonament inactiv sau expirat. Vorbește cu administratorul.")
-            startPolling()
+            blockAccess(message: "Abonament expirat. Contactează administratorul pentru reînnoire; după reînnoire accesul revine automat.")
         case .revoked:
-            store.isApprovedCached = false
-            phase = .inactive("Dispozitivul a fost dezactivat de administrator.")
-            stopPolling()
+            blockAccess(message: "Acces dezactivat. Acest dispozitiv a fost dezactivat de administrator; contactează administratorul.")
         case .unknownDevice:
             if let email = store.ownerEmail {
                 await handle(await client.register(email: email))
@@ -312,6 +312,63 @@ final class AppState: ObservableObject {
     }
 
     var hasCustomPlaylist: Bool { store.readCustomPlaylist() != nil }
+
+    // MARK: - Expirare abonament
+
+    /**
+     * Blochează accesul la expirare/dezactivare: oprește redarea
+     * (inclusiv mini-playerul), șterge lista cache locală și arată
+     * ecranul „Abonament expirat” cu e-mail + Device ID. Polling-ul
+     * existent readuce accesul automat după reînnoirea din panou.
+     */
+    func blockAccess(message: String) {
+        playback.stop()
+        store.clearPlaylist()
+        store.clearCustomPlaylist()
+        store.isApprovedCached = false
+        channels = []
+        currentPlaylistContent = nil
+        isCustomPlaylist = false
+        playlistName = "Lista din panou"
+        phase = .inactive(message)
+        startPolling()
+    }
+
+    /// Verificare periodică (15 minute) cât timp aplicația e folosită.
+    func startPeriodicAccessChecks() {
+        guard accessCheckTask == nil else { return }
+        accessCheckTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 15 * 60 * 1_000_000_000)
+                guard let self, !Task.isCancelled else { return }
+                if self.phase == .ready {
+                    await self.checkAccessNow()
+                }
+            }
+        }
+    }
+
+    /// Verifică abonamentul acum (pornire, periodic, revenire în prim-plan).
+    /// Fără internet nu blochează: doar răspunsul explicit al serverului.
+    func checkAccessNow() async {
+        guard phase == .ready else { return }
+        lastAccessCheck = Date()
+        switch await client.status() {
+        case .active(let accessActive) where !accessActive:
+            blockAccess(message: "Abonament expirat. Contactează administratorul pentru reînnoire; după reînnoire accesul revine automat.")
+        case .revoked:
+            blockAccess(message: "Acces dezactivat. Acest dispozitiv a fost dezactivat de administrator; contactează administratorul.")
+        default:
+            break
+        }
+    }
+
+    /// Revenire în prim-plan: reverifică, cu throttle de 60 de secunde.
+    func appBecameActive() {
+        guard phase == .ready,
+              Date().timeIntervalSince(lastAccessCheck) > 60 else { return }
+        Task { await checkAccessNow() }
+    }
 
     // MARK: - EPG (ghid TV XMLTV)
 
@@ -477,14 +534,10 @@ final class AppState: ObservableObject {
                 phase = .waitingPlaylist
                 await refreshFromServer(silent: true)
             } else {
-                store.isApprovedCached = false
-                phase = .inactive("Abonament inactiv sau expirat. Vorbește cu administratorul.")
-                startPolling()
+                blockAccess(message: "Abonament expirat. Contactează administratorul pentru reînnoire; după reînnoire accesul revine automat.")
             }
         case .revoked:
-            store.isApprovedCached = false
-            phase = .inactive("Dispozitivul a fost dezactivat de administrator.")
-            stopPolling()
+            blockAccess(message: "Acces dezactivat. Acest dispozitiv a fost dezactivat de administrator; contactează administratorul.")
         case .unknownDevice:
             if let email = store.ownerEmail {
                 phase = .working("Trimit cererea de activare…")

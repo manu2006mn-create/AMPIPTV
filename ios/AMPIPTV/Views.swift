@@ -35,6 +35,7 @@ enum AppTab: String, CaseIterable {
 
 struct ContentView: View {
     @EnvironmentObject var app: AppState
+    @Environment(\.scenePhase) private var scenePhase
     @State private var showSplash = true
 
     var body: some View {
@@ -54,7 +55,7 @@ struct ContentView: View {
                         title: "Aprobat",
                         message: "Administratorul îți pune lista. O primești automat, fără să faci nimic.")
                 case .inactive(let message):
-                    WaitingView(title: "Acces inactiv", message: message)
+                    WaitingView(title: "Abonament expirat", message: message)
                 case .ready:
                     MainTabView()
                 }
@@ -65,6 +66,9 @@ struct ContentView: View {
                     .transition(.opacity)
                     .zIndex(1)
             }
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active { app.appBecameActive() }
         }
         .preferredColorScheme(.dark)
         .tint(Theme.accent)

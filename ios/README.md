@@ -58,6 +58,13 @@ aprobă și pune lista din panou, iar aplicația primește lista automat.
   schimbare e-mail, resetare activare
 - Mesaje clare: abonament inactiv/expirat, dispozitiv dezactivat,
   aprobat dar fără listă încă, erori de rețea
+- Expirare automată: verificare la pornire, la fiecare 15 minute și la
+  revenirea în prim-plan; la expirare/dezactivare redarea se oprește
+  (inclusiv mini-playerul), lista cache locală se șterge și apare
+  ecranul „Abonament expirat” cu e-mail + Device ID, fără canale.
+  Serverul nu mai servește playlistul după expirare; la reînnoirea din
+  panou (durată sau dată exactă, secțiunea Clienți) accesul revine
+  automat prin polling, fără reinstalare
 
 Cheia dispozitivului stă în Keychain; e-mailul, aprobarea, favoritele și
 istoricul „Cele mai vizionate” în UserDefaults; playlistul din panou și
