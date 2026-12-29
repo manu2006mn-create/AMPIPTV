@@ -1,6 +1,6 @@
 import Foundation
 
-enum Section: String, CaseIterable {
+enum ChannelSection: String, CaseIterable {
     case live, movies, series
 
     var title: String {
@@ -26,7 +26,7 @@ struct Channel: Identifiable, Hashable {
     let group: String
     let logo: String?
     let tvgId: String?
-    let section: Section
+    let section: ChannelSection
     let userAgent: String?
     let referer: String?
 
@@ -144,7 +144,7 @@ enum M3uParser {
     }
 
     /// Separare Live / Filme / Seriale după grup, nume și extensie.
-    static func classify(name: String, group: String, url: String) -> Section {
+    static func classify(name: String, group: String, url: String) -> ChannelSection {
         let g = group.lowercased()
         let n = name.lowercased()
         let path = url.split(separator: "?").first.map(String.init)?.lowercased() ?? ""

@@ -236,7 +236,7 @@ struct MostWatchedView: View {
 struct CatalogView: View {
     @EnvironmentObject var app: AppState
     let openRoute: (Route) -> Void
-    @State private var section: Section = .live
+    @State private var section: ChannelSection = .live
     @State private var searchText = ""
 
     private var visibleGroups: [ChannelGroup] {
@@ -285,7 +285,7 @@ struct CatalogView: View {
     /// Tab-uri de secțiune; cel selectat e subliniat cu accent albastru deschis.
     private var sectionTabs: some View {
         HStack(spacing: 22) {
-            ForEach(Section.allCases, id: \.self) { item in
+            ForEach(ChannelSection.allCases, id: \.self) { item in
                 let selected = section == item
                 Button {
                     section = item
@@ -313,7 +313,7 @@ struct CatalogView: View {
 struct GroupChannelsView: View {
     @EnvironmentObject var app: AppState
     let groupName: String
-    let section: Section?
+    let section: ChannelSection?
     let openRoute: (Route) -> Void
     @State private var searchText = ""
 

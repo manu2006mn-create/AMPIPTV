@@ -170,7 +170,7 @@ final class AppState: ObservableObject {
 
     /// Grupurile unei secțiuni (sau ale întregii liste), cu număr de elemente,
     /// în ordinea în care apar în playlist.
-    func groups(in section: Section? = nil) -> [ChannelGroup] {
+    func groups(in section: ChannelSection? = nil) -> [ChannelGroup] {
         var order: [String] = []
         var counts: [String: Int] = [:]
         for channel in channels where section == nil || channel.section == section {
@@ -180,7 +180,7 @@ final class AppState: ObservableObject {
         return order.map { ChannelGroup(name: $0, count: counts[$0] ?? 0) }
     }
 
-    func channels(inGroup group: String, section: Section? = nil) -> [Channel] {
+    func channels(inGroup group: String, section: ChannelSection? = nil) -> [Channel] {
         channels.filter {
             $0.group == group && (section == nil || $0.section == section)
         }

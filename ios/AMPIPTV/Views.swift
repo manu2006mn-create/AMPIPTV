@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Rutele de navigație din fiecare tab (grup, player, setări…).
 enum Route: Hashable {
-    case group(name: String, section: Section?)
+    case group(name: String, section: ChannelSection?)
     case player(Channel)
     case mostWatched
     case settings
