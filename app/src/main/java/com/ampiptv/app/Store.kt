@@ -205,6 +205,12 @@ class Store(context: Context) {
         prefs.edit().putInt(KEY_THEME_SHADE, index).apply()
     }
 
+    /** Butoane Stânga/Dreapta în listă: 0 pagini, 1 schimbă grupul. */
+    fun lrButtonsIndex(): Int = prefs.getInt(KEY_LR_BUTTONS, 0)
+    fun setLrButtonsIndex(index: Int) {
+        prefs.edit().putInt(KEY_LR_BUTTONS, index).apply()
+    }
+
     /** Ghidul TV (EPG) pornit/oprit din setări (implicit pornit). */
     fun epgEnabled(): Boolean = prefs.getBoolean(KEY_EPG_ENABLED, true)
     fun setEpgEnabled(enabled: Boolean) {
@@ -238,6 +244,7 @@ class Store(context: Context) {
         private const val KEY_RELOAD_ON_START = "reload_on_start"
         private const val KEY_THEME_SHADE = "theme_shade"
         private const val KEY_EPG_ENABLED = "epg_enabled"
+        private const val KEY_LR_BUTTONS = "lr_buttons"
         private const val KEY_LAST_CHANNEL = "last_channel_key"
         private const val KEY_LAST_GROUP = "last_channel_group"
         private val UUID_PATTERN = Regex(

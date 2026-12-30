@@ -133,6 +133,29 @@ class RemoteLogicTest {
     }
 
     @Test
+    fun `setarea L R schimba grupul sau deruleaza pe pagini`() {
+        val groups = ctx(Overlay.CHANNELS).copy(lrChangeGroups = true)
+        assertEquals(
+            Action.CHANGE_GROUP_PREVIOUS,
+            RemoteLogic.actionFor(RemoteKey.DPAD_LEFT, groups)
+        )
+        assertEquals(
+            Action.CHANGE_GROUP_NEXT,
+            RemoteLogic.actionFor(RemoteKey.DPAD_RIGHT, groups)
+        )
+        // PgUp/PgDn rămân pagini și în modul „schimbă grupul”.
+        assertEquals(
+            Action.PAGE_NEXT,
+            RemoteLogic.actionFor(RemoteKey.PAGE_DOWN, groups)
+        )
+        val pages = ctx(Overlay.CHANNELS)
+        assertEquals(
+            Action.PAGE_PREVIOUS,
+            RemoteLogic.actionFor(RemoteKey.DPAD_LEFT, pages)
+        )
+    }
+
+    @Test
     fun `la filme stanga dreapta sar 10 secunde`() {
         val film = ctx(Overlay.NONE, isLive = false)
         assertEquals(

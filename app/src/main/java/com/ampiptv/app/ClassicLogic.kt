@@ -261,6 +261,67 @@ object ClassicLogic {
     fun numberToIndex(number: Int, size: Int): Int? =
         if (number in 1..size) number - 1 else null
 
+
+    // ---------- titluri curate de afișat (fără URL/token) ----------
+
+    /** Titlu de afișat + durată separată, curățate de sufixe brute. */
+    data class DisplayTitle(val title: String, val durationLabel: String?)
+
+    private val durationPattern =
+        Regex("""\[(\d{1,2}:\d{2}(?::\d{2})?)\]""")
+    private val urlSuffixPattern = Regex(
+        """(?i)\s+-\s+\S*(?:\?|token=|://|/|\.(?:mp4|mkv|m3u8|avi|mov))\S*.*$"""
+    )
+    private val bareUrlPattern = Regex("""(?i)https?://\S+""")
+    private val tokenPattern = Regex("""(?i)\S*token=\S+""")
+    private val queryPattern = Regex("""\?\S+""")
+    private val fileExtPattern =
+        Regex("""(?i)\.(mp4|mkv|m3u8|avi|mov|wmv|ts)$""")
+    private val displayTitleCache = HashMap<String, DisplayTitle>()
+
+    /**
+     * Curăță numele afișat în listă/info: scoate sufixele brute de
+     * URL/token (ex. „Titlu [28:13] - r2-video?token=…” -> „Titlu”,
+     * durata „28:13” separat), fără să atingă numele intern folosit
+     * pentru favorite/sincronizare. Rezultatul e cache-uit pentru
+     * derularea rapidă prin mii de rânduri.
+     */
+    fun cleanDisplayTitle(raw: String): DisplayTitle {
+        displayTitleCache[raw]?.let { return it }
+        val duration = durationPattern.find(raw)?.groupValues?.get(1)
+        var title = raw
+            .replace(durationPattern, " ")
+            .replace(urlSuffixPattern, "")
+            .replace(bareUrlPattern, " ")
+            .replace(tokenPattern, " ")
+            .replace(queryPattern, "")
+            .replace("%20", " ")
+            .trim()
+            .replace(fileExtPattern, "")
+            .replace(Regex("""\s+"""), " ")
+            .trim(' ', '-', '–', '·', '|')
+        if (title.isBlank()) title = "Canal"
+        val result = DisplayTitle(title, duration)
+        if (displayTitleCache.size > 2000) displayTitleCache.clear()
+        displayTitleCache[raw] = result
+        return result
+    }
+
+    // ---------- butoane Stânga/Dreapta în lista de canale ----------
+
+    /**
+     * Ca în modelul clasic („L/R Buttons in Ch List”): 0 = derulare
+     * rapidă pe pagini, 1 = schimbă grupul. Alegerea e a utilizatorului,
+     * din Setările clasice.
+     */
+    val LR_BUTTON_MODES = listOf(
+        "Derulare rapidă (pagini)",
+        "Schimbă grupul"
+    )
+
+    fun lrButtonMode(index: Int): String =
+        LR_BUTTON_MODES[index.coerceIn(0, LR_BUTTON_MODES.lastIndex)]
+
     // ---------- fără categorie adulți în interfață ----------
 
     private val adultPattern = Regex(

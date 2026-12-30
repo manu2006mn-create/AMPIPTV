@@ -39,14 +39,17 @@ object RemoteLogic {
         SUBTITLES, AUDIO, PLAY_PAUSE, SEEK_BACK, SEEK_FORWARD,
         PROGRAMME_DAY_PREVIOUS, PROGRAMME_DAY_NEXT,
         PROGRAMME_SCROLL_UP, PROGRAMME_SCROLL_DOWN,
-        SETTING_PREVIOUS, SETTING_NEXT
+        SETTING_PREVIOUS, SETTING_NEXT,
+        CHANGE_GROUP_PREVIOUS, CHANGE_GROUP_NEXT
     }
 
     data class Context(
         val overlay: Overlay,
         val isLive: Boolean,
         val hasChannel: Boolean,
-        val searchInputFocused: Boolean = false
+        val searchInputFocused: Boolean = false,
+        /** Setarea clasică L/R: true = stânga/dreapta schimbă grupul. */
+        val lrChangeGroups: Boolean = false
     )
 
     /** Indiciile afișate pe ecran: doar butoane care există pe Thomson. */
@@ -113,14 +116,21 @@ object RemoteLogic {
             Overlay.CHANNELS, Overlay.GROUPS, Overlay.SETTINGS -> when (key) {
                 RemoteKey.DPAD_UP -> Action.NAV_UP
                 RemoteKey.DPAD_DOWN -> Action.NAV_DOWN
-                RemoteKey.DPAD_LEFT, RemoteKey.PAGE_UP ->
-                    if (ctx.overlay == Overlay.SETTINGS &&
-                        key == RemoteKey.DPAD_LEFT
-                    ) Action.SETTING_PREVIOUS else Action.PAGE_PREVIOUS
-                RemoteKey.DPAD_RIGHT, RemoteKey.PAGE_DOWN ->
-                    if (ctx.overlay == Overlay.SETTINGS &&
-                        key == RemoteKey.DPAD_RIGHT
-                    ) Action.SETTING_NEXT else Action.PAGE_NEXT
+                RemoteKey.DPAD_LEFT, RemoteKey.PAGE_UP -> when {
+                    ctx.overlay == Overlay.SETTINGS &&
+                        key == RemoteKey.DPAD_LEFT -> Action.SETTING_PREVIOUS
+                    ctx.overlay == Overlay.CHANNELS && ctx.lrChangeGroups &&
+                        key == RemoteKey.DPAD_LEFT ->
+                        Action.CHANGE_GROUP_PREVIOUS
+                    else -> Action.PAGE_PREVIOUS
+                }
+                RemoteKey.DPAD_RIGHT, RemoteKey.PAGE_DOWN -> when {
+                    ctx.overlay == Overlay.SETTINGS &&
+                        key == RemoteKey.DPAD_RIGHT -> Action.SETTING_NEXT
+                    ctx.overlay == Overlay.CHANNELS && ctx.lrChangeGroups &&
+                        key == RemoteKey.DPAD_RIGHT -> Action.CHANGE_GROUP_NEXT
+                    else -> Action.PAGE_NEXT
+                }
                 RemoteKey.OK -> Action.CONFIRM
                 RemoteKey.KEY_A ->
                     if (ctx.overlay == Overlay.CHANNELS) Action.TOGGLE_SORT_AZ

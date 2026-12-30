@@ -52,7 +52,9 @@ pusă din panou existau deja și sunt refolosite ca atare.
   Copii, Muzică, Regionale…), fără date inventate. Jos: butoane
   vizibile Meniu / TV Grupuri / ⚙ Setări / Căutare + indicii Thomson
   (OK listă, ține OK apăsat = meniu canal, Back închide, ◀ ▶ pagină,
-  CH▲▼ canal), fără taste colorate/cifre.
+  CH▲▼ canal), fără taste colorate/cifre. Titlurile din catalog se
+  afișează curat, fără sufixe brute de URL/token, cu durata separat
+  în dreapta când există în nume.
 - **Grupuri:** panou semi-transparent, grupuri numerotate cu stea și
   „N canale” în dreapta, selectat cu linii albastre, în ordinea din
   lista din panou: țări (România, Germania, USA… cu sute/mii de canale),
@@ -93,6 +95,10 @@ pusă din panou existau deja și sunt refolosite ca atare.
   Favorite, verde Program, albastru Grupuri, cifre = salt la număr),
   dar indiciile de pe ecran sunt pentru Thomson. Maparea e în
   `RemoteLogic.kt`, testată unitar (`RemoteLogicTest`).
+- **Pornire fără blocaj:** dacă un film/canal nu pornește în 25 de
+  secunde sau dă eroare, aplicația reîncearcă automat o dată, apoi
+  arată mesaj clar cu Reîncearcă / Lista de canale, fără spinner la
+  nesfârșit.
 - **Setări clasice, doar reale:** panou semi-transparent peste imagine,
   etichetă stânga / valoare dreapta cu ◀ ▶, selectat cu linii albastre:
   mărime buffer aplicată real în Media3 (DefaultLoadControl:
@@ -102,7 +108,10 @@ pusă din panou existau deja și sunt refolosite ca atare.
   temă (nuanțe albastru-argintiu), Ghid TV EPG pornit/oprit +
   reîmprospătare, sincronizare traducere, cont/activare e-mail,
   reîmprospătează lista, verifică actualizări, informații
-  dispozitiv/versiune, ajutor taste. Fără setări moarte, fără Lock MAC,
+  dispozitiv/versiune, ajutor taste și **„Butoane Stânga/Dreapta în
+  listă”** (ca în modelul clasic: derulare rapidă pe pagini sau
+  schimbă grupul, la alegerea utilizatorului). Fără setări moarte,
+  fără Lock MAC,
   fără adăugare playlist/Xtream/cod TV/Premium.
 - **Ghid TV (EPG XMLTV real):** sursa e întâi antetul playlistului
   (`url-tvg`/`x-tvg-url`/`tvg-url` din `#EXTM3U`), altfel ghidul public

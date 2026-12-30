@@ -1,6 +1,7 @@
 package com.ampiptv.app
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -157,6 +158,40 @@ class ClassicLogicTest {
             listOf("A", "D", "E"),
             ClassicLogic.filterAdult(channels).map { it.name }
         )
+    }
+
+    @Test
+    fun `titlurile de catalog se afiseaza curat, fara URL sau token`() {
+        val cleaned = ClassicLogic.cleanDisplayTitle(
+            "Tom and Jerry: Magical Misadventures [28:13] - " +
+                "r2-video?token=abc123"
+        )
+        assertEquals("Tom and Jerry: Magical Misadventures", cleaned.title)
+        assertEquals("28:13", cleaned.durationLabel)
+        assertFalse(cleaned.title.contains("token"))
+        assertEquals(
+            "Herbie Fully Loaded (2005)",
+            ClassicLogic.cleanDisplayTitle("Herbie Fully Loaded (2005)").title
+        )
+        assertEquals(
+            "Film",
+            ClassicLogic.cleanDisplayTitle(
+                "Film https://example.invalid/x.mp4?token=abc"
+            ).title
+        )
+        assertEquals(
+            "Pro TV HD",
+            ClassicLogic.cleanDisplayTitle("Pro TV HD").title
+        )
+    }
+
+    @Test
+    fun `modurile butoanelor stanga dreapta in lista`() {
+        assertEquals(
+            "Derulare rapidă (pagini)", ClassicLogic.lrButtonMode(0)
+        )
+        assertEquals("Schimbă grupul", ClassicLogic.lrButtonMode(1))
+        assertEquals("Schimbă grupul", ClassicLogic.lrButtonMode(99))
     }
 
     @Test

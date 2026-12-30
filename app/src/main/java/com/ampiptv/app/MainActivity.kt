@@ -133,6 +133,10 @@ class MainActivity : AppCompatActivity() {
     // ---------- player ----------
     private var player: ExoPlayer? = null
     private var mediaLoadGeneration = 0
+    // Timeout pornire redare: o reîncercare automată, apoi mesaj clar.
+    private var playbackRetryCount = 0
+    private var playbackTimeoutRunnable: Runnable? = null
+    private var playbackFailureDialogShown = false
     private var cachedSubtitleUrl: String? = null
     private var cachedSubtitleContent: String? = null
     private var programmeDayOffset = 0
@@ -294,6 +298,7 @@ class MainActivity : AppCompatActivity() {
         main.removeCallbacks(hideInfoRunnable)
         main.removeCallbacks(numberJumpRunnable)
         main.removeCallbacks(okLongRunnable)
+        cancelPlaybackTimeout()
         io.shutdownNow()
         epgIo.shutdownNow()
         super.onDestroy()
@@ -438,12 +443,16 @@ class MainActivity : AppCompatActivity() {
         favorites = store.favorites()
         if (announce) {
             toast(
-                if (nowFavorite) "Adăugat la favorite: ${channel.name}"
-                else "Scos de la favorite: ${channel.name}"
+                if (nowFavorite) "Adăugat la favorite: ${displayName(channel)}"
+                else "Scos de la favorite: ${displayName(channel)}"
             )
         }
         return nowFavorite
     }
+
+    /** Numele curat de afișat (fără sufixe URL/token), vezi ClassicLogic. */
+    private fun displayName(channel: Channel): String =
+        ClassicLogic.cleanDisplayTitle(channel.name).title
 
     /** Programul curent real din EPG, dacă ghidul e pornit și are date. */
     private fun epgNow(channel: Channel): EpgProgramme? {
@@ -1449,7 +1458,8 @@ class MainActivity : AppCompatActivity() {
         val badge = ClassicLogic.qualityBadge(channel.name)
             ?.let { "  [$it]" }.orEmpty()
         val star = if (channel.favoriteKey in favorites) "  ★" else ""
-        infoTitle?.text = "${playingIndex + 1}. ${channel.name}$badge$star"
+        val display = ClassicLogic.cleanDisplayTitle(channel.name)
+        infoTitle?.text = "${playingIndex + 1}. ${display.title}$badge$star"
         infoProgramme?.setTextColor(accent)
         val now = epgNow(channel)
         infoProgramme?.text = when {
@@ -1458,7 +1468,10 @@ class MainActivity : AppCompatActivity() {
             channel.section == Section.LIVE ->
                 "Program indisponibil · ${channel.group}"
             channel.subtitleUrl != null ->
-                "${channel.group} · subtitrare română (ține OK apăsat: Meniu)"
+                "${channel.group} · subtitrare română (ține OK apăsat: Meniu)" +
+                    (display.durationLabel?.let { " · $it" } ?: "")
+            display.durationLabel != null ->
+                "${channel.group} · ${display.durationLabel}"
             else -> channel.group
         }
         updateInfoProgress()
@@ -1593,7 +1606,10 @@ class MainActivity : AppCompatActivity() {
         box.addView(row)
         box.addView(label(
             "OK: listă / redă  ·  Ține OK apăsat: meniu canal  ·  " +
-                "Back: închide  ·  ◀ ▶: pagină  ·  CH▲▼: canal",
+                "Back: închide  ·  ◀ ▶: " +
+                (if (store.lrButtonsIndex() == 1) "schimbă grupul"
+                else "pagină") +
+                "  ·  CH▲▼: canal",
             13f, textDim, maxLines = 2
         ).apply { setPadding(dp(6), dp(8), dp(6), 0) })
         return box
@@ -1816,6 +1832,26 @@ class MainActivity : AppCompatActivity() {
         openChannelList()
     }
 
+    /**
+     * Mod clasic „Change Groups”: ◀ ▶ în lista de canale trece la
+     * grupul anterior/următor (Favorite la final, circular).
+     */
+    private fun switchGroupBy(delta: Int) {
+        if (groupEntries.isEmpty()) return
+        val total = groupEntries.size + 1 // + Favorite
+        val current = when (context?.title) {
+            FAVORITES_TITLE -> groupEntries.size
+            else -> groupEntries.indexOfFirst { it.name == context?.title }
+        }
+        val next = if (current < 0) {
+            if (delta > 0) 0 else total - 1
+        } else {
+            ClassicLogic.wrapIndex(current, delta, total)
+        }
+        pickGroup(next)
+        toast(context?.title ?: "")
+    }
+
     // ---------- setări clasice: doar setări reale, ◀ ▶ ----------
     private class SettingRow(
         val title: String,
@@ -1847,6 +1883,24 @@ class MainActivity : AppCompatActivity() {
                 )
                 store.setSwitchTypeIndex(next)
                 playerView?.setKeepContentOnPlayerReset(next == 1)
+            }
+        ),
+        SettingRow(
+            title = "Butoane Stânga/Dreapta în listă",
+            value = { ClassicLogic.lrButtonMode(store.lrButtonsIndex()) },
+            onLeftRight = { delta ->
+                val next = ClassicLogic.cycleIndex(
+                    store.lrButtonsIndex(), delta,
+                    ClassicLogic.LR_BUTTON_MODES.size
+                )
+                store.setLrButtonsIndex(next)
+                toast(
+                    if (next == 1) {
+                        "◀ ▶ în listă schimbă grupul"
+                    } else {
+                        "◀ ▶ în listă derulează rapid pe pagini"
+                    }
+                )
             }
         ),
         SettingRow(
@@ -2336,7 +2390,7 @@ class MainActivity : AppCompatActivity() {
         actions += "Setări" to { openSettings() }
         actions += "Ajutor telecomandă" to { showHelpDialog() }
         AlertDialog.Builder(this)
-            .setTitle(channel?.name ?: "AMPIPTV")
+            .setTitle(channel?.let { displayName(it) } ?: "AMPIPTV")
             .setItems(actions.map { it.first }.toTypedArray()) { _, which ->
                 actions[which].second()
             }
@@ -2437,7 +2491,7 @@ class MainActivity : AppCompatActivity() {
         }
         actions += "Setări" to { openSettings() }
         AlertDialog.Builder(this)
-            .setTitle(channel.name)
+            .setTitle(displayName(channel))
             .setItems(actions.map { it.first }.toTypedArray()) { _, which ->
                 actions[which].second()
             }
@@ -2466,7 +2520,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         AlertDialog.Builder(this)
-            .setTitle(channel.name)
+            .setTitle(displayName(channel))
             .setMessage(message)
             .setPositiveButton("Am înțeles", null)
             .show()
@@ -2563,18 +2617,23 @@ class MainActivity : AppCompatActivity() {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 when (playbackState) {
                     Player.STATE_BUFFERING -> setSpinnerVisible(true)
-                    Player.STATE_READY, Player.STATE_ENDED, Player.STATE_IDLE ->
+                    Player.STATE_READY -> {
+                        cancelPlaybackTimeout()
+                        playbackRetryCount = 0
                         setSpinnerVisible(false)
+                    }
+                    Player.STATE_ENDED -> {
+                        cancelPlaybackTimeout()
+                        setSpinnerVisible(false)
+                    }
+                    // IDLE apare și la schimbarea sursei: nu anulăm
+                    // timeout-ul încercării care tocmai pornește.
+                    Player.STATE_IDLE -> setSpinnerVisible(false)
                 }
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                setSpinnerVisible(false)
-                toast(
-                    "Nu am putut reda canalul. Verifică internetul " +
-                        "sau încearcă alt canal."
-                )
-                showInfoBar()
+                handlePlaybackFailure()
             }
         })
         player = exo
@@ -2588,6 +2647,8 @@ class MainActivity : AppCompatActivity() {
         if (ctx.items.isEmpty()) return
         playingIndex = ClassicLogic.wrapIndex(index, 0, ctx.items.size)
         listSelection = playingIndex
+        playbackRetryCount = 0
+        playbackFailureDialogShown = false
         val channel = ctx.items[playingIndex]
         store.saveLastChannel(channel.favoriteKey, channel.group)
         store.recordPlay(channel.favoriteKey)
@@ -2623,6 +2684,77 @@ class MainActivity : AppCompatActivity() {
         showInfoBar()
     }
 
+    /** Programează timeout-ul de pornire pentru încercarea curentă. */
+    private fun schedulePlaybackTimeout() {
+        cancelPlaybackTimeout()
+        val channel = currentChannel() ?: return
+        val runnable = Runnable {
+            if (currentChannel() == channel &&
+                player?.playbackState != Player.STATE_READY
+            ) {
+                handlePlaybackFailure()
+            }
+        }
+        playbackTimeoutRunnable = runnable
+        main.postDelayed(runnable, PLAYBACK_TIMEOUT_MS)
+    }
+
+    private fun cancelPlaybackTimeout() {
+        playbackTimeoutRunnable?.let { main.removeCallbacks(it) }
+        playbackTimeoutRunnable = null
+    }
+
+    /**
+     * Film/canal care nu pornește: o reîncercare automată, apoi mesaj
+     * clar cu opțiuni, fără spinner la nesfârșit.
+     */
+    private fun handlePlaybackFailure() {
+        cancelPlaybackTimeout()
+        val channel = currentChannel()
+        if (channel == null || screen != Screen.TV) {
+            setSpinnerVisible(false)
+            return
+        }
+        if (playbackRetryCount < 1) {
+            playbackRetryCount++
+            toast("Nu a pornit încă, reîncerc o dată…")
+            setSpinnerVisible(true)
+            loadChannelMedia(
+                channel,
+                startPositionMs = player?.currentPosition
+                    ?.coerceAtLeast(0L) ?: 0L,
+                playWhenReady = true
+            )
+            return
+        }
+        setSpinnerVisible(false)
+        if (overlay == Overlay.NONE) showInfoBar()
+        if (playbackFailureDialogShown) return
+        playbackFailureDialogShown = true
+        AlertDialog.Builder(this)
+            .setTitle("Nu a pornit: ${displayName(channel)}")
+            .setMessage(
+                "Redarea nu a pornit nici după reîncercare. Poate fi " +
+                    "internetul, formatul fișierului sau serverul. " +
+                    "Încearcă din nou sau alege alt titlu din listă."
+            )
+            .setPositiveButton("Reîncearcă") { _, _ ->
+                playbackFailureDialogShown = false
+                playbackRetryCount = 0
+                setSpinnerVisible(true)
+                loadChannelMedia(channel, 0L, playWhenReady = true)
+            }
+            .setNeutralButton("Lista de canale") { _, _ ->
+                playbackFailureDialogShown = false
+                listSelection = playingIndex.coerceAtLeast(0)
+                openChannelList()
+            }
+            .setNegativeButton("Închide") { _, _ ->
+                playbackFailureDialogShown = false
+            }
+            .show()
+    }
+
     /**
      * Încarcă media cu subtitrarea externă deplasată după reglajul memorat
      * per titlu (Media3 nu are offset direct: timpii WebVTT sunt deplasați
@@ -2635,6 +2767,7 @@ class MainActivity : AppCompatActivity() {
         subtitlesDisabled: Boolean = false
     ) {
         ensurePlayer()
+        schedulePlaybackTimeout()
         val subtitleUrl = channel.subtitleUrl
         val offsetMs = if (subtitleUrl != null) {
             store.subtitleOffsetMs(channel.name)
@@ -2881,7 +3014,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(22), dp(18), dp(22), dp(18))
         }
         content.addView(label("Program", 24f, textMain, bold = true))
-        content.addView(label(channel.name, 16f, silver, bold = true, maxLines = 1).apply {
+        content.addView(label(displayName(channel), 16f, silver, bold = true, maxLines = 1).apply {
             setPadding(0, dp(2), 0, dp(14))
         })
 
@@ -3167,7 +3300,8 @@ class MainActivity : AppCompatActivity() {
         },
         isLive = currentChannel()?.section == Section.LIVE,
         hasChannel = currentChannel() != null,
-        searchInputFocused = currentFocus is EditText
+        searchInputFocused = currentFocus is EditText,
+        lrChangeGroups = store.lrButtonsIndex() == 1
     )
 
     private fun isOkKey(keyCode: Int): Boolean =
@@ -3332,14 +3466,32 @@ class MainActivity : AppCompatActivity() {
                         ); return true
                     }
                     KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_PAGE_UP -> {
-                        moveListSelection(
-                            ClassicLogic.pageIndex(listSelection, -1, pageSize, size)
-                        ); return true
+                        if (key == KeyEvent.KEYCODE_DPAD_LEFT &&
+                            store.lrButtonsIndex() == 1
+                        ) {
+                            switchGroupBy(-1)
+                        } else {
+                            moveListSelection(
+                                ClassicLogic.pageIndex(
+                                    listSelection, -1, pageSize, size
+                                )
+                            )
+                        }
+                        return true
                     }
                     KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_PAGE_DOWN -> {
-                        moveListSelection(
-                            ClassicLogic.pageIndex(listSelection, 1, pageSize, size)
-                        ); return true
+                        if (key == KeyEvent.KEYCODE_DPAD_RIGHT &&
+                            store.lrButtonsIndex() == 1
+                        ) {
+                            switchGroupBy(1)
+                        } else {
+                            moveListSelection(
+                                ClassicLogic.pageIndex(
+                                    listSelection, 1, pageSize, size
+                                )
+                            )
+                        }
+                        return true
                     }
                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
                     KeyEvent.KEYCODE_NUMPAD_ENTER -> {
@@ -3733,7 +3885,8 @@ class MainActivity : AppCompatActivity() {
                     )
                     channelHolder.star.text = starText(channel)
                     channelHolder.star.setTextColor(starColor(channel))
-                    channelHolder.name.text = channel.name
+                    val display = ClassicLogic.cleanDisplayTitle(channel.name)
+                    channelHolder.name.text = display.title
                     channelHolder.name.setTextColor(
                         if (selected || isPlaying) textMain else silver
                     )
@@ -3748,6 +3901,7 @@ class MainActivity : AppCompatActivity() {
                         if (badge != null) View.VISIBLE else View.GONE
                     // Bind ieftin: EPG din cache O(1), fără logo, fără regex greu.
                     channelHolder.programme.text = epgNow(channel)?.title
+                        ?: display.durationLabel
                         ?: if (channel.section == Section.LIVE) "" else channel.group
                     channelHolder.programme.setTextColor(accent)
                     channelHolder.shell.setOnClickListener {
@@ -3927,6 +4081,7 @@ class MainActivity : AppCompatActivity() {
         private const val INFO_BAR_MS = 4_000L
         private const val NUMBER_JUMP_MS = 1_800L
         private const val OK_LONG_PRESS_MS = 600L
+        private const val PLAYBACK_TIMEOUT_MS = 25_000L
         private const val ALL_GROUP_INDEX = -1
         private const val ALL_CHANNELS_TITLE = "Toate canalele"
         private const val FAVORITES_TITLE = "Favorite"
