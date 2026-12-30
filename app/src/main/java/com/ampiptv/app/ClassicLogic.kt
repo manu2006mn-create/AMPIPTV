@@ -1,0 +1,322 @@
+package com.ampiptv.app
+
+import java.text.Normalizer
+
+/**
+ * Logică pură pentru varianta clasică Smart TV (fără dependențe Android,
+ * testabilă unitar): grupuri/părinți din grupurile reale din playlist,
+ * rânduri-antet de subsecțiune, insignă de calitate din nume, presetări
+ * de buffer, nuanțe de temă albastru-argintiu, salt pe pagini, salt la
+ * număr de canal, căutare rapidă și sortare A-Z.
+ *
+ * Listele pot avea mii de canale (grupuri de sute/mii, ca în video-ul
+ * lui Manu): toate funcțiile de aici sunt O(n) sau mai bune și nu fac
+ * muncă grea per rând afișat.
+ */
+object ClassicLogic {
+
+    // ---------- grupuri și subsecțiuni reale din playlist ----------
+
+    /** Un grup din panoul de grupuri: grup simplu sau părinte cu subgrupuri. */
+    data class GroupEntry(
+        val name: String,
+        val count: Int,
+        /** Grupurile reale din playlist care compun intrarea (1 sau mai multe). */
+        val childGroups: List<String>
+    ) {
+        val isParent: Boolean get() = childGroups.size > 1
+    }
+
+    private val groupSeparators = listOf(" | ", " » ", " - ", " – ", ": ", " / ")
+
+    /**
+     * Împarte numele unui grup real în (părinte, subsecțiune), dacă are
+     * separator: „România - Sport” -> („România”, „Sport”). Fără separator
+     * întoarce (grup, null). Nu inventăm categorii: folosim doar ce e în listă.
+     */
+    fun splitGroup(group: String): Pair<String, String?> {
+        val trimmed = group.trim()
+        for (sep in groupSeparators) {
+            val idx = trimmed.indexOf(sep)
+            if (idx > 0 && idx + sep.length < trimmed.length) {
+                return trimmed.substring(0, idx).trim() to
+                    trimmed.substring(idx + sep.length).trim()
+            }
+        }
+        return trimmed to null
+    }
+
+    /**
+     * Intrările din panoul de grupuri, în ordinea din playlist, cu număr
+     * de canale. Grupurile reale cu același părinte și subsecțiuni
+     * („România - Generale”, „România - Sport”, …) se adună într-o singură
+     * intrare-părinte („România”, total), iar subsecțiunile devin
+     * rânduri-antet în lista de canale. Un grup singur cu separator rămâne
+     * afișat cu numele lui complet.
+     */
+    fun groupEntries(channels: List<Channel>): List<GroupEntry> {
+        // Numărăm o singură dată, în ordinea primei apariții.
+        val counts = LinkedHashMap<String, Int>()
+        for (channel in channels) {
+            counts[channel.group] = (counts[channel.group] ?: 0) + 1
+        }
+        // Părinți cu cel puțin două subgrupuri reale distincte.
+        val childrenByParent = LinkedHashMap<String, MutableList<String>>()
+        for (group in counts.keys) {
+            val (parent, sub) = splitGroup(group)
+            if (sub != null) {
+                childrenByParent.getOrPut(parent) { mutableListOf() } += group
+            }
+        }
+        val parents = childrenByParent.filterValues { it.size > 1 }
+
+        val entries = mutableListOf<GroupEntry>()
+        val emittedParents = mutableSetOf<String>()
+        for ((group, count) in counts) {
+            val (parent, sub) = splitGroup(group)
+            val children = if (sub != null) parents[parent] else null
+            if (children != null) {
+                if (emittedParents.add(parent)) {
+                    entries += GroupEntry(
+                        name = parent,
+                        count = children.sumOf { counts[it] ?: 0 },
+                        childGroups = children.toList()
+                    )
+                }
+            } else {
+                entries += GroupEntry(group, count, listOf(group))
+            }
+        }
+        return entries
+    }
+
+    /**
+     * Canalele unei intrări, grupate pe subsecțiuni (ordinea grupurilor
+     * copil, în interior ordinea din playlist), ca antetele să nu se repete.
+     */
+    fun channelsForEntry(
+        entry: GroupEntry,
+        channelsByGroup: Map<String, List<Channel>>
+    ): List<Channel> =
+        entry.childGroups.flatMap { channelsByGroup[it].orEmpty() }
+
+    /** Toate canalele, grupate pe grupuri în ordinea din playlist. */
+    fun allChannelsGrouped(
+        entries: List<GroupEntry>,
+        channelsByGroup: Map<String, List<Channel>>
+    ): List<Channel> = entries.flatMap { channelsForEntry(it, channelsByGroup) }
+
+    /** Indexul canalelor pe grup, construit o singură dată per listă. */
+    fun indexByGroup(channels: List<Channel>): Map<String, List<Channel>> {
+        val map = LinkedHashMap<String, MutableList<Channel>>()
+        for (channel in channels) {
+            map.getOrPut(channel.group) { mutableListOf() } += channel
+        }
+        return map
+    }
+
+    // ---------- rânduri cu antete de subsecțiune ----------
+
+    /** Rând din lista clasică: antet de subsecțiune sau canal (index în listă). */
+    sealed class ListRow {
+        data class Header(val title: String) : ListRow()
+        data class Item(val channelIndex: Int) : ListRow()
+    }
+
+    /**
+     * Construiește rândurile listei: antet înaintea fiecărei subsecțiuni,
+     * doar dacă există cel puțin două subsecțiuni distincte (altfel antetul
+     * ar repeta titlul panoului). Numerotarea canalelor rămâne continuă,
+     * peste antete. [headerOf] întoarce subsecțiunea unui canal sau null.
+     */
+    fun buildRows(
+        channels: List<Channel>,
+        headerOf: (Channel) -> String?
+    ): List<ListRow> {
+        val headers = channels.map(headerOf)
+        val distinct = headers.filterNotNull().distinct()
+        if (distinct.size < 2) {
+            return channels.indices.map { ListRow.Item(it) }
+        }
+        val rows = ArrayList<ListRow>(channels.size + distinct.size)
+        var lastHeader: String? = null
+        for ((index, header) in headers.withIndex()) {
+            if (header != null && header != lastHeader) {
+                rows += ListRow.Header(header)
+                lastHeader = header
+            }
+            rows += ListRow.Item(index)
+        }
+        return rows
+    }
+
+    /** Subsecțiunea afișată ca antet pentru un canal din [entry]. */
+    fun headerFor(entry: GroupEntry?, channel: Channel): String? {
+        if (entry == null || !entry.isParent) {
+            // „Toate canalele”: antetul e grupul real (sau părintele lui).
+            if (entry == null) return splitGroup(channel.group).first
+            return null
+        }
+        return splitGroup(channel.group).second ?: channel.group
+    }
+
+    // ---------- insignă de calitate din nume ----------
+
+    private val qualityPatterns = listOf(
+        "4K" to Regex("""(?i)(?<![A-Za-z0-9])(4K|UHD|2160p?)(?![A-Za-z0-9])"""),
+        "fHD" to Regex("""(?i)(?<![A-Za-z0-9])(FHD|FULL\s?HD|1080p?)(?![A-Za-z0-9])"""),
+        "HD" to Regex("""(?i)(?<![A-Za-z0-9])(HD|720p?)(?![A-Za-z0-9])"""),
+        "SD" to Regex("""(?i)(?<![A-Za-z0-9])(SD|576p?|480p?)(?![A-Za-z0-9])""")
+    )
+
+    /** Insigna HD/fHD/SD/4K dedusă din numele canalului, sau null. */
+    fun qualityBadge(name: String): String? {
+        for ((badge, pattern) in qualityPatterns) {
+            if (pattern.containsMatchIn(name)) return badge
+        }
+        return null
+    }
+
+    // ---------- setări reale: buffer, schimbare canal, temă ----------
+
+    /**
+     * Presetare de buffer aplicată real în Media3 (DefaultLoadControl):
+     * min/max buffer, buffer pentru pornire și pentru reluare după blocaj.
+     */
+    data class BufferPreset(
+        val label: String,
+        val minBufferMs: Int,
+        val maxBufferMs: Int,
+        val playbackBufferMs: Int,
+        val rebufferMs: Int
+    )
+
+    val BUFFER_PRESETS = listOf(
+        BufferPreset("Mic (5s)", 5_000, 15_000, 1_000, 2_000),
+        BufferPreset("Mediu (15s)", 15_000, 30_000, 1_500, 3_000),
+        BufferPreset("Mare (30s)", 30_000, 60_000, 2_500, 5_000),
+        BufferPreset("Foarte mare (60s)", 60_000, 120_000, 4_000, 8_000)
+    )
+
+    fun bufferPreset(index: Int): BufferPreset =
+        BUFFER_PRESETS[index.coerceIn(0, BUFFER_PRESETS.lastIndex)]
+
+    /** Tipul de schimbare a canalului: ecran negru sau imagine înghețată. */
+    val SWITCH_TYPES = listOf("Ecran negru", "Imagine înghețată")
+
+    fun switchType(index: Int): String =
+        SWITCH_TYPES[index.coerceIn(0, SWITCH_TYPES.lastIndex)]
+
+    /** Nuanță de temă albastru-argintiu: nume + culoare accent (ARGB). */
+    data class ThemeShade(val label: String, val accentArgb: Int)
+
+    val THEME_SHADES = listOf(
+        ThemeShade("Albastru deschis", 0xFF5AB0FF.toInt()),
+        ThemeShade("Albastru intens", 0xFF2E7CF6.toInt()),
+        ThemeShade("Albastru gheață", 0xFF7FC4FF.toInt()),
+        ThemeShade("Argintiu albastru", 0xFFA8C6E8.toInt())
+    )
+
+    fun themeShade(index: Int): ThemeShade =
+        THEME_SHADES[index.coerceIn(0, THEME_SHADES.lastIndex)]
+
+    /** Următorul index dintr-o listă de opțiuni, circular (◀ ▶ în setări). */
+    fun cycleIndex(current: Int, delta: Int, size: Int): Int {
+        if (size <= 0) return 0
+        return ((current + delta) % size + size) % size
+    }
+
+    // ---------- navigare rapidă în liste mari ----------
+
+    /** Salt pe pagină: mută selecția cu o pagină întreagă, limitat la listă. */
+    fun pageIndex(current: Int, deltaPages: Int, pageSize: Int, size: Int): Int {
+        if (size <= 0) return 0
+        val page = pageSize.coerceAtLeast(1)
+        return (current + deltaPages * page).coerceIn(0, size - 1)
+    }
+
+    /** Selecția următoare cu înfășurare la capete (Sus/Jos în listă). */
+    fun wrapIndex(current: Int, delta: Int, size: Int): Int {
+        if (size <= 0) return 0
+        return ((current + delta) % size + size) % size
+    }
+
+    /**
+     * Acumulează cifrele tastate pe telecomandă pentru saltul la număr de
+     * canal (numerotare de la 1). Întoarce numărul format sau null dacă
+     * cifra ar depăși mărimea listei și nu poate duce nicăieri.
+     */
+    fun appendDigit(current: Int, digit: Int, size: Int): Int? {
+        if (digit !in 0..9 || size <= 0) return null
+        val next = current * 10 + digit
+        if (next == 0) return null
+        // Acceptăm și numere care încă pot crește spre un canal valid
+        // (ex. „5” urmat de „99” într-o listă de 599), dar nu peste listă
+        // dacă deja nu mai poate fi prefix al unui număr valid.
+        if (next > size && next / 10 > size) return null
+        return next
+    }
+
+    /** Indexul (de la 0) pentru numărul tastat, sau null dacă e în afara listei. */
+    fun numberToIndex(number: Int, size: Int): Int? =
+        if (number in 1..size) number - 1 else null
+
+    // ---------- fără categorie adulți în interfață ----------
+
+    private val adultPattern = Regex(
+        """(?i)(?<![A-Za-z0-9])(XXX|18\+|adult|adults|porn|porno|erotic|erotica|sex)(?![A-Za-z0-9])"""
+    )
+
+    /**
+     * Grup/categorie de adulți (XXX etc.). Manu nu pune programe de adulți
+     * și nu vrea control parental: dacă lista din panou ar conține totuși
+     * o astfel de categorie, o filtrăm complet din interfață.
+     */
+    fun isAdultGroup(group: String): Boolean = adultPattern.containsMatchIn(group)
+
+    /** Scoate canalele din grupuri de adulți; restul rămâne în ordinea listei. */
+    fun filterAdult(channels: List<Channel>): List<Channel> =
+        channels.filterNot { isAdultGroup(it.group) }
+
+    // ---------- căutare și sortare ----------
+
+    /** Normalizare pentru căutare: fără diacritice/majuscule. */
+    fun normalizeForSearch(raw: String): String {
+        val decomposed = Normalizer.normalize(raw.trim().lowercase(), Normalizer.Form.NFD)
+        return decomposed.replace(Regex("\\p{Mn}+"), "")
+    }
+
+    /**
+     * Căutare rapidă în mii de canale: potrivire pe nume normalizat
+     * (fără diacritice), toate cuvintele trebuie să apară. Se rulează în
+     * fundal, cu debounce; rezultatele sunt limitate pentru afișare.
+     */
+    fun searchChannels(
+        channels: List<Channel>,
+        query: String,
+        limit: Int = 1000
+    ): List<Channel> {
+        val words = normalizeForSearch(query).split(Regex("\\s+"))
+            .filter { it.isNotEmpty() }
+        if (words.isEmpty()) return emptyList()
+        val result = ArrayList<Channel>()
+        for (channel in channels) {
+            val name = normalizeForSearch(channel.name)
+            if (words.all { name.contains(it) }) {
+                result += channel
+                if (result.size >= limit) break
+            }
+        }
+        return result
+    }
+
+    /** Sortare A-Z după nume normalizat (fără diacritice la început). */
+    fun sortAz(channels: List<Channel>): List<Channel> =
+        channels.sortedBy { normalizeForSearch(it.name) }
+
+    /** Indexul ultimului canal memorat în listă, sau -1 dacă nu mai există. */
+    fun indexOfKey(channels: List<Channel>, key: String?): Int {
+        if (key.isNullOrBlank()) return -1
+        return channels.indexOfFirst { it.favoriteKey == key }
+    }
+}

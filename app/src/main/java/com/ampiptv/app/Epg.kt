@@ -40,8 +40,25 @@ class EpgIndex(
     val channelCount: Int,
     val programmeCount: Int
 ) {
+    /**
+     * Cache de potrivire canal playlist -> canal XMLTV. Lista clasică
+     * derulează rapid prin mii de canale: după prima potrivire (încălzită
+     * în fundal la încărcarea ghidului), lookup-ul din bind e O(1), fără
+     * normalizări/regex per rând.
+     */
+    private val matchCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val noMatch = "\u0000none"
+
     /** Canalul XMLTV potrivit pentru un canal din playlist, dacă există. */
     fun channelIdFor(channel: Channel): String? {
+        val cacheKey = (channel.tvgId ?: "") + "|" + channel.name
+        matchCache[cacheKey]?.let { return if (it == noMatch) null else it }
+        val result = channelIdForUncached(channel)
+        matchCache[cacheKey] = result ?: noMatch
+        return result
+    }
+
+    private fun channelIdForUncached(channel: Channel): String? {
         val tvgId = channel.tvgId?.trim()?.lowercase()
         if (!tvgId.isNullOrEmpty()) {
             channelIdByExact[tvgId]?.let { return it }
@@ -63,11 +80,42 @@ class EpgIndex(
         return programmesByChannel[id].orEmpty()
     }
 
-    fun nowProgramme(channel: Channel, nowMs: Long = System.currentTimeMillis()): EpgProgramme? =
-        programmesFor(channel).firstOrNull { it.isNow(nowMs) }
+    /** Programul curent, prin căutare binară în programele sortate. */
+    fun nowProgramme(channel: Channel, nowMs: Long = System.currentTimeMillis()): EpgProgramme? {
+        val list = programmesFor(channel)
+        var lo = 0
+        var hi = list.size - 1
+        var candidate: EpgProgramme? = null
+        while (lo <= hi) {
+            val mid = (lo + hi) / 2
+            val programme = list[mid]
+            if (programme.startMs <= nowMs) {
+                candidate = programme
+                lo = mid + 1
+            } else {
+                hi = mid - 1
+            }
+        }
+        return candidate?.takeIf { it.isNow(nowMs) }
+    }
 
-    fun nextProgramme(channel: Channel, nowMs: Long = System.currentTimeMillis()): EpgProgramme? =
-        programmesFor(channel).firstOrNull { it.startMs > nowMs }
+    fun nextProgramme(channel: Channel, nowMs: Long = System.currentTimeMillis()): EpgProgramme? {
+        val list = programmesFor(channel)
+        var lo = 0
+        var hi = list.size - 1
+        var candidate: EpgProgramme? = null
+        while (lo <= hi) {
+            val mid = (lo + hi) / 2
+            val programme = list[mid]
+            if (programme.startMs > nowMs) {
+                candidate = programme
+                hi = mid - 1
+            } else {
+                lo = mid + 1
+            }
+        }
+        return candidate
+    }
 
     /** Programele care se suprapun cu intervalul dat (de ex. ziua locală). */
     fun programmesBetween(channel: Channel, fromMs: Long, toMs: Long): List<EpgProgramme> =

@@ -1,0 +1,186 @@
+package com.ampiptv.app
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ClassicLogicTest {
+
+    private fun ch(name: String, group: String) = Channel(
+        name = name,
+        url = "http://example.invalid/${name.hashCode()}",
+        group = group,
+        logo = null,
+        tvgId = null,
+        section = Section.LIVE
+    )
+
+    @Test
+    fun `grupurile cu acelasi parinte se aduna cu total`() {
+        val channels = listOf(
+            ch("A", "România - Generale"),
+            ch("B", "România - Sport"),
+            ch("C", "România - Sport"),
+            ch("D", "Germania"),
+            ch("E", "Filme")
+        )
+        val entries = ClassicLogic.groupEntries(channels)
+        assertEquals(listOf("România", "Germania", "Filme"), entries.map { it.name })
+        assertEquals(3, entries[0].count)
+        assertTrue(entries[0].isParent)
+        assertEquals(
+            listOf("România - Generale", "România - Sport"),
+            entries[0].childGroups
+        )
+    }
+
+    @Test
+    fun `grup singur cu separator ramane cu numele complet`() {
+        val entries = ClassicLogic.groupEntries(listOf(ch("A", "AMP - Filme")))
+        assertEquals("AMP - Filme", entries.single().name)
+        assertEquals(1, entries.single().count)
+    }
+
+    @Test
+    fun `antete de subsectiune cu numerotare continua`() {
+        val channels = listOf(
+            ch("A", "România - Generale"),
+            ch("B", "România - Sport"),
+            ch("C", "România - Sport")
+        )
+        val entry = ClassicLogic.groupEntries(channels).single()
+        val rows = ClassicLogic.buildRows(channels) {
+            ClassicLogic.headerFor(entry, it)
+        }
+        assertEquals(
+            listOf(
+                ClassicLogic.ListRow.Header("Generale"),
+                ClassicLogic.ListRow.Item(0),
+                ClassicLogic.ListRow.Header("Sport"),
+                ClassicLogic.ListRow.Item(1),
+                ClassicLogic.ListRow.Item(2)
+            ),
+            rows
+        )
+    }
+
+    @Test
+    fun `fara antete cand e o singura subsectiune`() {
+        val channels = listOf(ch("A", "Sport"), ch("B", "Sport"))
+        val rows = ClassicLogic.buildRows(channels) { it.group }
+        assertEquals(
+            listOf(ClassicLogic.ListRow.Item(0), ClassicLogic.ListRow.Item(1)),
+            rows
+        )
+    }
+
+    @Test
+    fun `insigna de calitate din nume`() {
+        assertEquals("HD", ClassicLogic.qualityBadge("Pro TV HD"))
+        assertEquals("fHD", ClassicLogic.qualityBadge("Digi Sport FHD"))
+        assertEquals("fHD", ClassicLogic.qualityBadge("Film 1080p"))
+        assertEquals("4K", ClassicLogic.qualityBadge("Nature 4K"))
+        assertEquals("SD", ClassicLogic.qualityBadge("TVR SD"))
+        assertNull(ClassicLogic.qualityBadge("Antena Stars"))
+        // „HD” lipit de alt cuvânt nu e insignă.
+        assertNull(ClassicLogic.qualityBadge("CHDTV"))
+    }
+
+    @Test
+    fun `salt pe pagini si infasurare`() {
+        assertEquals(15, ClassicLogic.pageIndex(0, 1, 15, 599))
+        assertEquals(598, ClassicLogic.pageIndex(590, 1, 15, 599))
+        assertEquals(0, ClassicLogic.pageIndex(10, -1, 15, 599))
+        assertEquals(598, ClassicLogic.wrapIndex(0, -1, 599))
+        assertEquals(0, ClassicLogic.wrapIndex(598, 1, 599))
+    }
+
+    @Test
+    fun `salt la numar de canal`() {
+        var number = 0
+        number = ClassicLogic.appendDigit(number, 5, 599)!!
+        number = ClassicLogic.appendDigit(number, 9, 599)!!
+        number = ClassicLogic.appendDigit(number, 9, 599)!!
+        assertEquals(599, number)
+        assertEquals(598, ClassicLogic.numberToIndex(number, 599))
+        assertNull(ClassicLogic.numberToIndex(600, 599))
+        assertNull(ClassicLogic.appendDigit(0, 0, 599))
+    }
+
+    @Test
+    fun `cautare fara diacritice, toate cuvintele`() {
+        val channels = listOf(
+            ch("Știri România HD", "România"),
+            ch("Sport Total", "Sport"),
+            ch("România Muzică", "România")
+        )
+        assertEquals(
+            listOf("Știri România HD"),
+            ClassicLogic.searchChannels(channels, "stiri romania").map { it.name }
+        )
+        assertEquals(2, ClassicLogic.searchChannels(channels, "romania").size)
+        assertTrue(ClassicLogic.searchChannels(channels, "  ").isEmpty())
+    }
+
+    @Test
+    fun `sortare A-Z fara diacritice la inceput`() {
+        val sorted = ClassicLogic.sortAz(
+            listOf(ch("Știri", "G"), ch("Antena", "G"), ch("Zebra", "G"))
+        )
+        assertEquals(listOf("Antena", "Știri", "Zebra"), sorted.map { it.name })
+    }
+
+    @Test
+    fun `presetari buffer si optiuni circulare`() {
+        assertTrue(ClassicLogic.BUFFER_PRESETS.all {
+            it.minBufferMs <= it.maxBufferMs && it.playbackBufferMs > 0
+        })
+        assertEquals(0, ClassicLogic.cycleIndex(3, 1, 4))
+        assertEquals(3, ClassicLogic.cycleIndex(0, -1, 4))
+        assertEquals(
+            ClassicLogic.BUFFER_PRESETS.last(),
+            ClassicLogic.bufferPreset(99)
+        )
+    }
+
+    @Test
+    fun `categoria adulti e filtrata din interfata`() {
+        val channels = listOf(
+            ch("A", "România"),
+            ch("B", "XXX"),
+            ch("C", "Adults 18+"),
+            ch("D", "Filme 2026"),
+            ch("E", "Sextet Muzică")
+        )
+        assertEquals(
+            listOf("A", "D", "E"),
+            ClassicLogic.filterAdult(channels).map { it.name }
+        )
+    }
+
+    @Test
+    fun `ordinea grupurilor din lista e pastrata`() {
+        val channels = listOf(
+            ch("A", "Albania"), ch("B", "Grecia"), ch("C", "Radio România"),
+            ch("D", "Filme 2026"), ch("E", "Filme 2025"), ch("F", "Albania")
+        )
+        assertEquals(
+            listOf("Albania", "Grecia", "Radio România", "Filme 2026", "Filme 2025"),
+            ClassicLogic.groupEntries(channels).map { it.name }
+        )
+    }
+
+    @Test
+    fun `liste mari - grupuri si cautare raman corecte`() {
+        val channels = (1..5000).map { i ->
+            ch("Canal $i", if (i <= 599) "România - Sport" else "USA - Filme")
+        }
+        val entries = ClassicLogic.groupEntries(channels)
+        assertEquals(599, entries.first { it.name.startsWith("România") }.count)
+        assertEquals(
+            1,
+            ClassicLogic.searchChannels(channels, "canal 4999").size
+        )
+    }
+}

@@ -89,6 +89,24 @@ class Store(context: Context) {
     }
 
     /**
+     * Decalaj de sincronizare a subtitrării externe, memorat per titlu
+     * (după nume, ca să supraviețuiască schimbării adresei/tokenului).
+     * Pozitiv = traducerea apare mai devreme; negativ = mai târziu.
+     * Implicit 0; intervalul e limitat la ±10 secunde în interfață.
+     */
+    fun subtitleOffsetMs(title: String): Long =
+        prefs.getLong(subtitleOffsetKey(title), 0L)
+
+    fun setSubtitleOffsetMs(title: String, offsetMs: Long) {
+        prefs.edit()
+            .putLong(subtitleOffsetKey(title), offsetMs.coerceIn(-10_000L, 10_000L))
+            .apply()
+    }
+
+    private fun subtitleOffsetKey(title: String): String =
+        "subtitle_offset_" + title.trim().lowercase().hashCode().toString()
+
+    /**
      * Identitatea dispozitivului, generată la prima pornire, în formatul
      * acceptat de serverul de activare existent (UUID simplu, ca înainte).
      * Identitățile vechi cu prefix „amp-” se înlocuiesc automat, pentru că
@@ -161,6 +179,48 @@ class Store(context: Context) {
         prefs.edit().putLong(KEY_UPDATE_SNOOZED_AT, System.currentTimeMillis()).apply()
     }
 
+    // ---------- varianta clasică Smart TV: setări reale + ultimul canal ----------
+
+    /** Indexul presetării de buffer (vezi ClassicLogic.BUFFER_PRESETS). */
+    fun bufferPresetIndex(): Int = prefs.getInt(KEY_BUFFER_PRESET, 1)
+    fun setBufferPresetIndex(index: Int) {
+        prefs.edit().putInt(KEY_BUFFER_PRESET, index).apply()
+    }
+
+    /** 0 = ecran negru, 1 = imagine înghețată la schimbarea canalului. */
+    fun switchTypeIndex(): Int = prefs.getInt(KEY_SWITCH_TYPE, 1)
+    fun setSwitchTypeIndex(index: Int) {
+        prefs.edit().putInt(KEY_SWITCH_TYPE, index).apply()
+    }
+
+    /** Reîncarcă lista de pe server la fiecare pornire (implicit pornit). */
+    fun reloadOnStart(): Boolean = prefs.getBoolean(KEY_RELOAD_ON_START, true)
+    fun setReloadOnStart(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_RELOAD_ON_START, enabled).apply()
+    }
+
+    /** Indexul nuanței de temă albastru-argintiu. */
+    fun themeShadeIndex(): Int = prefs.getInt(KEY_THEME_SHADE, 0)
+    fun setThemeShadeIndex(index: Int) {
+        prefs.edit().putInt(KEY_THEME_SHADE, index).apply()
+    }
+
+    /** Ghidul TV (EPG) pornit/oprit din setări (implicit pornit). */
+    fun epgEnabled(): Boolean = prefs.getBoolean(KEY_EPG_ENABLED, true)
+    fun setEpgEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_EPG_ENABLED, enabled).apply()
+    }
+
+    /** Ultimul canal redat (cheie + grup), pentru pornire direct pe el. */
+    fun lastChannelKey(): String? = prefs.getString(KEY_LAST_CHANNEL, null)
+    fun lastChannelGroup(): String? = prefs.getString(KEY_LAST_GROUP, null)
+    fun saveLastChannel(key: String, group: String) {
+        prefs.edit()
+            .putString(KEY_LAST_CHANNEL, key)
+            .putString(KEY_LAST_GROUP, group)
+            .apply()
+    }
+
     companion object {
         private const val MAX_HISTORY_ENTRIES = 200
         private const val KEY_EPG_SOURCE = "epg_source"
@@ -173,6 +233,13 @@ class Store(context: Context) {
         private const val KEY_DEVICE_SECRET = "device_secret"
         private const val KEY_OWNER_EMAIL = "owner_email"
         private const val KEY_APPROVED = "approved"
+        private const val KEY_BUFFER_PRESET = "buffer_preset"
+        private const val KEY_SWITCH_TYPE = "switch_type"
+        private const val KEY_RELOAD_ON_START = "reload_on_start"
+        private const val KEY_THEME_SHADE = "theme_shade"
+        private const val KEY_EPG_ENABLED = "epg_enabled"
+        private const val KEY_LAST_CHANNEL = "last_channel_key"
+        private const val KEY_LAST_GROUP = "last_channel_group"
         private val UUID_PATTERN = Regex(
             "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
         )

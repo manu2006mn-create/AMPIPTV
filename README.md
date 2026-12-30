@@ -1,16 +1,12 @@
 # AMPIPTV — aplicația nouă
 
-Aplicație IPTV nouă, curată, pentru Android TV / Fire TV (și telefon/tabletă),
-cu aceeași așezare ca aplicațiile IPTV moderne (referință SmartTV Club,
-confirmată de Manu: „Aceeași așezare, dar albastru-argintiu”), adaptată
-telecomenzii pe TV, cu branding propriu AMPIPTV. Paletă albastru-argintiu:
-fundal aproape negru-albastru, suprafețe gri-albastru închis, accent
-albastru deschis, argintiu; fără roz. Focus D-pad albastru cu contur
-argintiu, clar vizibil. Nu are legătură cu
+Aplicație IPTV pentru Android TV / Fire TV (și telefon/tabletă), în
+**varianta clasică Smart TV (1.2.5)**, modelul cerut de Manu din video:
+imaginea canalului e fullscreen în fundal tot timpul, fără ecran Acasă
+cu hero/carduri. Lista de canale, grupurile și setările sunt panouri
+semi-transparente închise peste imagine, în stânga. Branding propriu
+AMPIPTV, paletă albastru-argintiu, texte în română. Nu are legătură cu
 vechea aplicație AMPIPTV-Android, care rămâne doar rezervă.
-
-Tehnologie: Kotlin nativ, o singură activitate, Media3 ExoPlayer (HLS). `applicationId`: `com.ampiptv.app`, minSdk 24, targetSdk 35,
-landscape, navigare completă din telecomandă (D-pad, focus vizibil).
 
 ## Fluxul de activare (ca înainte)
 
@@ -22,7 +18,7 @@ landscape, navigare completă din telecomandă (D-pad, focus vizibil).
    automat starea la fiecare 8 secunde.
 4. **Administratorul aprobă din panou și pune lista (playlistul) din panou.**
 5. Aplicația primește automat lista de pe server, o salvează local și intră
-   direct în meniul principal. La fiecare pornire lista se reîmprospătează
+   direct pe ultimul canal (varianta clasică). La fiecare pornire lista se reîmprospătează
    tăcut de pe server; din Setări se poate reîmprospăta și manual.
 6. Dacă abonamentul e inactiv/expirat sau dispozitivul e dezactivat,
    aplicația arată clar mesajul. Activarea rămâne doar prin e-mail +
@@ -30,7 +26,7 @@ landscape, navigare completă din telecomandă (D-pad, focus vizibil).
    sau cod TV/QR în interfață.
 7. **Expirare automată:** aplicația verifică abonamentul la pornire, la
    fiecare 15 minute în timpul folosirii și la revenirea în prim-plan.
-   La expirare/dezactivare oprește redarea (inclusiv mini-playerul),
+   La expirare/dezactivare oprește redarea,
    șterge lista cache locală și arată ecranul „Abonament expirat” cu
    e-mailul și Device ID-ul, fără acces la canale. Serverul nu mai
    servește playlistul după expirare. La reînnoirea din panou (durată
@@ -41,112 +37,87 @@ Serverul Cloudflare existent nu a trebuit modificat: înregistrarea cu
 e-mail, panoul administratorului, starea de aprobare/abonament și lista
 pusă din panou existau deja și sunt refolosite ca atare.
 
-## Ce face aplicația
+## Ce face aplicația (varianta clasică, 1.2.5)
 
-- **Meniu lateral cu pastile:** logo AMPIPTV sus, apoi Acasă, Catalog,
-  buton **+ mare circular** („Cont și listă”: e-mail cont, număr
-  canale/grupuri, Reîmprospătează lista, Ghid TV, Setări — nu adaugă
-  playlist/Xtream/cod TV), Favorite, Căutare; separator; Ghid TV, Setări.
-  Secțiunea activă e pastilă închisă evidențiată cu accent, focusul D-pad
-  e albastru cu contur argintiu. Interfața e scalată după înălțimea
-  ecranului, indiferent de densitatea raportată de stick.
-- **Acasă (variantă Smart TV, 1.2.4):** titlu + pastilă plutitoare
-  sus-dreapta cu acțiuni reale (reîmprospătare listă, setări, cont),
-  pastilă lată „Lista: Lista din panou · N canale · M grupuri” (fără
-  URL), hero mare cu ilustrație TV/play albastru-argintiu, titlul
-  „Toate canalele tale preferate într-o singură aplicație”, subtitlu și
-  buton mare „Începe vizionarea” spre Catalog. Dedesubt, vizibile fără
-  scroll pe TV 1080p (inclusiv cu mini-playerul deschis): „Cele mai
-  vizionate” / „Recomandate pentru tine” ca rând de carduri mari
-  (filme/desene întâi, cu poster/logo când există) și „Grupuri” ca
-  carduri mari orizontale. Cardurile se măresc ușor și au contur
-  argintiu la focusul cu telecomanda. Înălțimile Acasă sunt fixe,
-  calculate pentru înălțimea ecranului TV și overscan.
-- **Player TV (1.2.4):** overlay compact și translucid sus (titlu,
-  program pe o linie, chip grup + ÎN DIRECT/FILM, butoane mari
-  Anterior/Următor/Pauză/±10s/Favorite/CC/Audio/Program), cu
-  auto-ascundere după ~3,5 secunde; linia de ajutor cu tastele apare
-  doar la prima deschidere a playerului.
-- **Catalog:** titlu mare, tab „Canale” accent subliniat, câmp pastilă
-  „Numele grupului”, grupuri ca rânduri plate: folder outline, nume,
-  „N elemente” dedesubt, separator fin.
-- **Lista de canale (grup):** antet cu buton înapoi focusabil, titlul
-  grupului și pastilă cu acțiuni reale (reîmprospătare/setări). Rânduri
-  plate mai înalte: logo pătrat rotunjit mare (sau inițiala), nume +
-  insignă HD când numele conține HD, programul curent real din EPG, ore
-  început–sfârșit + bară de progres accent (sau „Program indisponibil”,
-  onest, fără program inventat) și stea de favorit în dreapta. OK =
-  redare, OK lung sau tasta galbenă/F = favorite.
-- **Ghid TV (EPG XMLTV real):** ecran propriu în meniul lateral, cu
-  canalele live și ce se difuzează acum. Sursa: întâi antetul playlistului
+- **Pornire direct pe canal:** după activare pornește ultimul canal
+  memorat, fullscreen; dacă nu există, se deschide lista de canale peste
+  fundalul cu logo. Fără ecran Acasă.
+- **Lista de canale:** panou semi-transparent închis peste imagine, în
+  stânga (~jumătate de ecran), antet cu stea + grupul curent + ceas,
+  rânduri numerotate continuu (număr, stea, nume, insignă HD/fHD/SD/4K
+  dedusă din nume), programul EPG curent cu text albastru deschis în
+  dreapta numelui, selectat marcat cu linii albastre sus/jos, ~15
+  vizibile. Subsecțiunile reale din listă (ex. grupuri „România -
+  Sport”) apar ca rânduri-antet în listă (Generale, Sport, Documentare,
+  Copii, Muzică, Regionale…), fără date inventate. Jos: indicii taste
+  colorate Info / Favorite / EPG / A-Z / Grupuri.
+- **Grupuri:** panou semi-transparent, grupuri numerotate cu stea și
+  „N canale” în dreapta, selectat cu linii albastre, în ordinea din
+  lista din panou: țări (România, Germania, USA… cu sute/mii de canale),
+  categorii de filme (Filme 2026/2025/2024, Crăciun, Dramă, Horror,
+  Comedie, Acțiune, Documentare, 4K, Thriller, Science Fiction…),
+  **Favorite la final** și jos, fix, „Toate canalele”. Filmele/Desenele
+  din catalogul lui Manu sunt grupuri ca oricare altele. O eventuală
+  categorie de adulți (XXX) din listă e filtrată din interfață; nu există
+  control parental.
+- **Liste mari, fără blocaje:** parsarea listei (mii de canale) se face
+  în fundal; listele sunt RecyclerView virtualizate cu bind ieftin
+  (fără logo-uri în rânduri), selecția e un index (nu focus per rând),
+  derulare rapidă, salt pe pagini (◀ ▶ / PgUp / PgDn), salt la număr de
+  canal din cifrele telecomenzii (cu timeout), căutare în fundal cu
+  debounce și fără diacritice, sortare A-Z. EPG-ul are cache de
+  potrivire încălzit în fundal + căutare binară, deci navigarea nu e
+  încetinită de ghid.
+- **Schimbare canal:** bară subțire jos cu număr + nume (+ insignă,
+  stea) și programul EPG, ceas sus-stânga, spinner centrat la încărcare;
+  overlay-ul compact translucid dispare singur după ~4 secunde. Redarea
+  continuă în fundal sub toate panourile (fără mini-player).
+- **Taste:** OK/Stânga/buton listă = lista de canale; Sus/Jos în listă =
+  navigare, în imagine = canal anterior/următor; ◀ ▶ / PgUp/PgDn =
+  pagină; OK pe canal = comută + închide; Back = închide panoul fără
+  oprirea redării (în imagine, dialog de ieșire). Roșu/Info =
+  informații; galben/F = favorite; verde/Ghid = Program EPG; albastru =
+  Grupuri; A-Z = sortare alfabetică; Căutare = căutare; MENU = program,
+  subtitrări, audio, sincronizare traducere, favorite, căutare, setări;
+  CC (sau C) = subtitrări; Play/Pauză = pauză/reluare; la filme
+  Stânga/Dreapta = -10s/+10s.
+- **Setări clasice, doar reale:** panou semi-transparent peste imagine,
+  etichetă stânga / valoare dreapta cu ◀ ▶, selectat cu linii albastre:
+  mărime buffer aplicată real în Media3 (DefaultLoadControl:
+  Mic/Mediu/Mare/Foarte mare, player recreat păstrând poziția), tip
+  schimbare canal (ecran negru / imagine înghețată, prin
+  `setKeepContentOnPlayerReset`), reîncărcare listă la pornire, culoare
+  temă (nuanțe albastru-argintiu), Ghid TV EPG pornit/oprit +
+  reîmprospătare, sincronizare traducere, cont/activare e-mail,
+  reîmprospătează lista, verifică actualizări, informații
+  dispozitiv/versiune, ajutor taste. Fără setări moarte, fără Lock MAC,
+  fără adăugare playlist/Xtream/cod TV/Premium.
+- **Ghid TV (EPG XMLTV real):** sursa e întâi antetul playlistului
   (`url-tvg`/`x-tvg-url`/`tvg-url` din `#EXTM3U`), altfel ghidul public
-  gratuit pentru România de la epgshare01
-  (`https://epgshare01.online/epgshare01/epg_ripper_RO1.xml.gz`, verificat
-  2026-12-29; ghidurile gata făcute iptv-org nu mai sunt publicate din
-  2023). Cache local, reîmprospătare la pornire dacă e mai vechi de ~6
-  ore sau manual din Setări, parsare în fundal, potrivire după `tvg-id`
-  cu fallback pe nume normalizat (fără diacritice/majuscule/sufixe HD).
-  Orele XMLTV cu offset se convertesc corect în fusul local. Acoperirea
-  depinde de ghid: canalele fără date arată „Program indisponibil”.
-- **Favorite:** titlu, tab „Canale (N)” accent subliniat; gol =
-  ilustrație folder+stea albastru-argintiu + text centrat; altfel rânduri
-  plate ca în grup. **Căutare:** titlu mare, câmp pastilă „Canal sau grup
-  de canale”, rezultate canale + grupuri (grupurile primele).
-- **Istoric local:** fiecare redare se salvează local (SharedPreferences,
-  număr de redări + ultima redare), alimentează „Cele mai vizionate” și se
-  poate șterge din Setări. Nu pleacă nimic de pe dispozitiv.
-- **Player funcțional, ca în referință adaptat TV:** overlay sus cu chip
-  de grup + insignă „● ÎN DIRECT” la live (FILM/SERIAL la VOD), logo +
-  nume mare, program curent cu ora, bară de acțiuni rotunjită cu butoane
-  reale (Anterior/Următor, Pauză/Redă, -10s/+10s la VOD, Favorite ★,
-  Subtitrări CC, Audio, Program; clickabile și dublate pe taste + MENU,
-  ca să nu fure focusul controllerului). Controllerul Media3 arată
-  redare/pauză, salt ±10s și bara de progres cu ore la VOD. Fără lacăt/
-  control parental, fără cast fals. **Schema de taste:** Sus/Jos =
-  canal anterior/următor; OK = overlay + comenzi; Play/Pauză = pauză/
-  reluare; la filme/VOD Stânga/Dreapta = -10s/+10s; la live Dreapta =
-  Program; tasta Ghid deschide/închide Programul oricând; MENU = meniu
-  cu Program/Subtitrări/Audio/Favorite/Pauză/canale/(±10s la VOD); CC
-  (sau C) = subtitrări; tasta galbenă/F = favorite; Back = listă cu
-  mini-player. Overlay-ul dispare automat după ~4 secunde.
-  **Panoul Program:** zile ca pastile (Ieri/Azi/Mâine/+2, azi
-  evidențiat implicit), carduri EPG pe ore pentru ziua selectată,
-  programul curent marcat „ACUM”; cu panoul deschis, Stânga/Dreapta
-  schimbă ziua, Sus/Jos derulează, Back/Ghid închide. Filmele din
-  catalog cu subtitrare externă în playlist (atributul
-  `subtitles="..."` / `#EXTVLCOPT:sub-file=`, WebVTT protejat servit de
-  server) pornesc automat cu traducerea română („Română” în meniul CC,
-  oprită din „Fără subtitrare”).
-- **Mini-player:** Back din fullscreen revine la lista din care ai pornit,
-  cu redarea continuând în mini-playerul de jos (video mic, nume, program
-  curent, Deschide/Pauză/Închide). O singură instanță ExoPlayer, mutată
-  între fullscreen și mini. OK pe alt canal comută fullscreen, „Deschide”
-  revine fullscreen pe canalul curent fără restart, „Închide” oprește și
-  eliberează playerul. Mini-playerul nu fură focusul: ajungi la butoanele
-  lui cu D-pad jos, după ultimul element; tasta Play/Pauză de pe
-  telecomandă pune pauză/reia din listă.
-- **Setări:** rânduri închise plate cu secțiuni (etichete mici gri) și
-  chevron ›, doar reale: e-mail cont, canale/grupuri/versiune,
-  reîmprospătare listă, verificare actualizări, starea EPG +
-  reîmprospătare ghid, șterge istoric, șterge lista locală (cu
-  confirmare), ajutor taste player. Fără Device ID pe ecranul principal
-  de setări, fără URL, fără Premium/DNS/link M3U manual/cod TV.
+  gratuit pentru România de la epgshare01. Cache local, reîmprospătare
+  la pornire dacă e mai vechi de ~6 ore sau manual din Setări, parsare
+  în fundal, potrivire după `tvg-id` cu fallback pe nume normalizat.
+  Canalele fără date arată „Program indisponibil”, onest. Panoul Program
+  arată zilele (Ieri/Azi/Mâine/+2) cu carduri pe ore, programul curent
+  marcat „ACUM”.
+- **Subtitrări:** filmele din catalog cu subtitrare externă în playlist
+  pornesc cu traducerea română („Română” în meniul CC, oprită din „Fără
+  subtitrare”). **Sincronizare traducere:** mai devreme +0,5s / mai
+  târziu −0,5s, interval −10s…+10s, resetare, memorat per titlu (timpii
+  WebVTT sunt deplasați și fișierul e servit local, Media3 neavând
+  offset direct). Disponibilă din MENU și din Setări.
 - **Actualizare din aplicație:** verificare tăcută la pornire și manuală
-  din Setări („Verifică actualizări”). Dacă există build mai nou, dialog
-  „Actualizare disponibilă” cu Actualizează / Mai târziu (fără forțare,
-  amânarea ține 24h pentru verificarea automată). Descarcă
-  `AMPIPTV-universal.apk` din release-ul `test-aplicatie-noua` și pornește
-  instalatorul Android (FileProvider + `REQUEST_INSTALL_PACKAGES`); dacă
-  permisiunea de instalare din surse necunoscute lipsește, îndrumă în
-  română spre setarea ei și continuă automat la revenire. Mecanism de
+  din Setări („Verifică actualizări”), dialog fără forțare (amânarea
+  ține 24h), descărcare `AMPIPTV-universal.apk` din release-ul
+  `test-aplicatie-noua` și pornirea instalatorului Android. Mecanism de
   versiune: `versionCode`/`versionName` din `app/build.gradle.kts` cresc
-  împreună cu `version-android.json` din rădăcina repo-ului, în același
-  commit; aplicația citește întâi `version-android.json` din release
-  (dacă workflow-ul pregătit cu versionCode automat e instalat manual),
-  altfel fișierul din repo.
-- **Parser M3U robust:** atribute `tvg-id`/`tvg-name`/`tvg-logo`/`group-title`,
-  nume cu virgule, `#EXTGRP`, `#EXTVLCOPT` (User-Agent/Referer), ordinea din
-  playlist păstrată. Teste unitare în `app/src/test`, rulate în CI.
+  împreună cu `version-android.json`, în același commit.
+- **Parser M3U robust:** atribute `tvg-id`/`tvg-name`/`tvg-logo`/
+  `group-title`/`subtitles`, nume cu virgule, `#EXTGRP`, `#EXTVLCOPT`
+  (User-Agent/Referer/sub-file), ordinea din playlist păstrată. Teste
+  unitare în `app/src/test` (inclusiv logica clasică: grupuri-părinte,
+  antete, insignă calitate, salt pe pagini/număr, căutare, filtrare
+  categorie adulți), rulate în CI.
 
 Fără playlisturi, canale sau credențiale reale în cod. Adresa listei nu se
 loghează niciodată.
