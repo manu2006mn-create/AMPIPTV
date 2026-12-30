@@ -8,8 +8,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.2.5"
-    CURRENT_PROJECT_VERSION: "8"
+    MARKETING_VERSION: "1.2.6"
+    CURRENT_PROJECT_VERSION: "9"
 
 targets:
   AMPIPTV:
@@ -22,6 +22,8 @@ targets:
       path: AMPIPTV/Info.plist
       properties:
         CFBundleDisplayName: AMPIPTV
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         # Ecran de lansare albastru profund (culoarea LaunchBackground),
         # urmat de splash-ul SwiftUI cu logo AMPIPTV centrat.
         UILaunchScreen:

@@ -126,5 +126,15 @@ final class EpgTests: XCTestCase {
         XCTAssertTrue(UpdateChecker.isNewer(remote!, installedBuild: 2))
         XCTAssertFalse(UpdateChecker.isNewer(remote!, installedBuild: 3))
         XCTAssertNil(UpdateChecker.parseVersionJson("{}"))
+        // 1.2.6 instalat nu trebuie să-și ofere singur actualizare,
+        // nici prin build, nici prin numele versiunii.
+        let current = UpdateChecker.RemoteVersion(versionCode: 9,
+                                                  versionName: "1.2.6")
+        XCTAssertFalse(UpdateChecker.isNewer(
+            current, installedBuild: 9, installedVersionName: "1.2.6"))
+        XCTAssertFalse(UpdateChecker.isNewer(
+            current, installedBuild: 0, installedVersionName: "1.2.6"))
+        XCTAssertTrue(UpdateChecker.isNewer(
+            current, installedBuild: 0, installedVersionName: "1.2.5"))
     }
 }

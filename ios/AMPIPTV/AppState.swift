@@ -426,11 +426,19 @@ final class AppState: ObservableObject {
     // MARK: - Actualizare (verificare + îndrumare iloader)
 
     var installedVersionName: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString")
+            as? String) ?? "?"
     }
 
     var installedBuild: Int {
-        Int(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") ?? 0
+        Int((Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion")
+            as? String) ?? "") ?? 0
+    }
+
+    var installedVersionDisplay: String {
+        installedBuild > 0
+            ? "\(installedVersionName) (\(installedBuild))"
+            : installedVersionName
     }
 
     /**
@@ -465,7 +473,8 @@ final class AppState: ObservableObject {
                 }
                 return
             }
-            if UpdateChecker.isNewer(remote, installedBuild: installedBuild) {
+            if UpdateChecker.isNewer(remote, installedBuild: installedBuild,
+                                         installedVersionName: installedVersionName) {
                 updateAvailable = remote
             } else if manual {
                 errorMessage = "Ești la zi: AMPIPTV \(installedVersionName) " +

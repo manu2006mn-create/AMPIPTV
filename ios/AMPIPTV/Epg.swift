@@ -524,7 +524,23 @@ enum UpdateChecker {
                              versionName: name.isEmpty ? codeText : name)
     }
 
-    static func isNewer(_ remote: RemoteVersion, installedBuild: Int) -> Bool {
-        remote.versionCode > installedBuild
+    static func isNewer(_ remote: RemoteVersion, installedBuild: Int,
+                        installedVersionName: String = "") -> Bool {
+        if installedBuild > 0 {
+            return remote.versionCode > installedBuild
+        }
+        // Fără build citibil din Bundle, comparăm numele versiunii
+        // numeric (1.2.6 nu trebuie să-și ofere singură actualizare).
+        func parts(_ name: String) -> [Int] {
+            name.split(separator: ".").map { Int($0) ?? 0 }
+        }
+        let remoteParts = parts(remote.versionName)
+        let installedParts = parts(installedVersionName)
+        for i in 0..<max(remoteParts.count, installedParts.count) {
+            let r = i < remoteParts.count ? remoteParts[i] : 0
+            let l = i < installedParts.count ? installedParts[i] : 0
+            if r != l { return r > l }
+        }
+        return false
     }
 }

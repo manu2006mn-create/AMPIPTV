@@ -285,7 +285,7 @@ struct SettingsView: View {
 
                     section("ACTUALIZARE") {
                         valueRow(icon: "info.circle.fill", title: "Versiune",
-                                 value: app.installedVersionName)
+                                 value: app.installedVersionDisplay)
                         actionRow(icon: "arrow.down.circle.fill",
                                   title: "Verifică actualizări") {
                             app.checkForUpdate(manual: true)

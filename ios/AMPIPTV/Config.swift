@@ -7,5 +7,9 @@ enum Config {
     static let serverBaseURL = "https://manu-iptv.manu2006mn-6e2.workers.dev"
     static let activationPollSeconds: UInt64 = 8
     static let httpTimeoutSeconds: TimeInterval = 15
-    static let userAgent = "AMPIPTV/1.0 (iOS)"
+    static var userAgent: String {
+        let version = Bundle.main.object(
+            forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+        return "AMPIPTV/\(version) (iOS)"
+    }
 }

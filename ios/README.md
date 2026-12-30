@@ -177,6 +177,11 @@ publică `AMPIPTV.ipa` în release-ul `ios-test`, cu link direct.
 - Unele streamuri cu codecuri neacceptate de AVPlayer (de ex. anumite
   MKV/HEVC) pot să nu pornească pe iPhone, chiar dacă merg pe Android.
 
+- **Versiune afișată (1.2.6):** Info.plist primește
+  `CFBundleShortVersionString`/`CFBundleVersion` din
+  `MARKETING_VERSION`/`CURRENT_PROJECT_VERSION`, deci Setările arată
+  versiunea reală (ex. „1.2.6 (9)”) și verificatorul nu mai oferă
+  aceeași versiune ca actualizare.
 - **Sincronizare traducere (1.2.5):** la filmele cu subtitrare
   externă (de ex. Herbie, unde traducerea venea cu ~2–3s în urmă),
   butonul „Sincronizare” din bara de acțiuni a playerului — în
