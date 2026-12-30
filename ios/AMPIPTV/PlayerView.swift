@@ -833,12 +833,15 @@ final class PlaybackController: NSObject, ObservableObject {
         // La trecerea automată cerem programul de peste 2 secunde,
         // ca serverul să dea episodul următor, nu tot episodul care
         // tocmai se termină.
-        let la = advance
-            ? "&la=" + ISO8601DateFormatter().string(
+        let la: String
+        if advance {
+            let stamp = ISO8601DateFormatter().string(
                 from: Date().addingTimeInterval(2))
-                .addingPercentEncoding(
-                    withAllowedCharacters: .alphanumerics) ?? ""
-            : ""
+            la = "&la=" + (stamp.addingPercentEncoding(
+                withAllowedCharacters: .alphanumerics) ?? stamp)
+        } else {
+            la = ""
+        }
         guard let url = URL(string: channel.url + separator
                 + "format=json" + la) else { return }
         Task { @MainActor [weak self] in
