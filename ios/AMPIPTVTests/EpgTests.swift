@@ -136,5 +136,14 @@ final class EpgTests: XCTestCase {
             current, installedBuild: 0, installedVersionName: "1.2.6"))
         XCTAssertTrue(UpdateChecker.isNewer(
             current, installedBuild: 0, installedVersionName: "1.2.5"))
+        // Salturi ±10s: adunare la apăsări repetate, limite la capete.
+        XCTAssertEqual(PlaybackController.seekTarget(
+            current: 100, by: 10, duration: 6000), 110)
+        XCTAssertEqual(PlaybackController.seekTarget(
+            current: 110, by: 10, duration: 6000), 120)
+        XCTAssertEqual(PlaybackController.seekTarget(
+            current: 5, by: -10, duration: 6000), 0)
+        XCTAssertEqual(PlaybackController.seekTarget(
+            current: 5995, by: 10, duration: 6000), 5999.5)
     }
 }
