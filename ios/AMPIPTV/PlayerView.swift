@@ -2017,8 +2017,9 @@ struct FullscreenPlayerView: View {
                 VStack {
                     Spacer(minLength: 0)
                     ExternalSubtitleOverlay(text: subtitleText, fontSize: 22)
-                        .padding(.bottom, showControls ? 96 : 36)
+                        .padding(.bottom, showControls ? 120 : 36)
                 }
+                .allowsHitTesting(false)
             }
             Color.clear
                 .contentShape(Rectangle())
@@ -2060,6 +2061,7 @@ struct FullscreenPlayerView: View {
             if showControls, playback.playbackErrorMessage == nil {
                 controls
                     .transition(.opacity)
+                    .zIndex(10)
             }
         }
         .statusBarHidden(true)
@@ -2100,70 +2102,111 @@ struct FullscreenPlayerView: View {
     }
 
     private var controls: some View {
-        VStack {
-            HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(channel.name)
-                        .font(.headline)
-                        .foregroundStyle(Theme.textPrimary)
-                        .lineLimit(1)
-                    Text(programmeText)
-                        .font(.caption)
-                        .foregroundStyle(Theme.silver)
-                        .lineLimit(1)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Theme.background.opacity(0.72)))
-                Spacer(minLength: 0)
-                controlButton("arrow.down.right.and.arrow.up.left",
-                              label: "Ieși din ecran complet") { onExit() }
-            }
-            Spacer(minLength: 0)
-            HStack(spacing: 18) {
-                if channel.section != .live {
-                    controlButton("gobackward.10",
-                                  label: "Înapoi 10 secunde") {
-                        playback.seek(by: -10)
-                        showControlsTemporarily()
+        ZStack {
+            LinearGradient(
+                colors: [Color.black.opacity(0.5), Color.clear,
+                         Color.black.opacity(0.5)],
+                startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+            VStack(spacing: 0) {
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(channel.name)
+                            .font(.headline)
+                            .foregroundStyle(Theme.textPrimary)
+                            .lineLimit(1)
+                        Text(programmeText)
+                            .font(.caption)
+                            .foregroundStyle(Theme.silver)
+                            .lineLimit(1)
                     }
-                }
-                controlButton(playback.isPlaying ? "pause.fill" : "play.fill",
-                              label: playback.isPlaying ? "Pauză" : "Redă") {
-                    playback.togglePlayPause()
-                    showControlsTemporarily()
-                }
-                if channel.section != .live {
-                    controlButton("goforward.10",
-                                  label: "Înainte 10 secunde") {
-                        playback.seek(by: 10)
-                        showControlsTemporarily()
-                    }
-                }
-                controlButton("captions.bubble", label: "Subtitrări") {
-                    Task {
-                        await playback.refreshTracks()
-                        showSubtitlePicker = true
-                    }
-                }
-                if playback.hasExternalSubtitle {
-                    controlButton("timer", label: "Sincronizare traducere") {
-                        showSubtitleSync = true
-                    }
-                }
-                if playback.isPictureInPicturePossible {
-                    controlButton("pip.enter",
-                                  label: "Fereastră mică (Picture in Picture)") {
-                        playback.startPictureInPicture()
-                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(Theme.background.opacity(0.72)))
+                    .allowsHitTesting(false)
+                    Spacer(minLength: 0)
+                    controlButton("arrow.down.right.and.arrow.up.left",
+                                  label: "Ieși din ecran complet") { onExit() }
                 }
                 Spacer(minLength: 0)
+                // Aceleași controale mari, centrate, ca pe ecranul mic:
+                // −10s, pauză/redare, +10s la filme.
+                HStack(spacing: 36) {
+                    if channel.section != .live {
+                        controlButton("gobackward.10",
+                                      label: "Înapoi 10 secunde") {
+                            playback.seek(by: -10)
+                            showControlsTemporarily()
+                        }
+                    }
+                    Button {
+                        playback.togglePlayPause()
+                        showControlsTemporarily()
+                    } label: {
+                        Image(systemName: playback.isPlaying
+                              ? "pause.fill" : "play.fill")
+                            .font(.system(size: 34, weight: .bold))
+                            .foregroundStyle(Theme.onAccent)
+                            .offset(x: playback.isPlaying ? 0 : 3)
+                            .frame(width: 84, height: 84)
+                            .background(Circle().fill(Theme.accentGradient))
+                            .overlay(Circle().stroke(Theme.silver, lineWidth: 1.5))
+                            .contentShape(Circle())
+                            .padding(6)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(playback.isPlaying ? "Pauză" : "Redă")
+                    if channel.section != .live {
+                        controlButton("goforward.10",
+                                      label: "Înainte 10 secunde") {
+                            playback.seek(by: 10)
+                            showControlsTemporarily()
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+                HStack(spacing: 18) {
+                    if !playback.isLoadingStream,
+                       let duration = playback.durationSeconds, duration > 0,
+                       channel.section != .live {
+                        Text("\(Int(playback.currentTimeSeconds / 60)):"
+                             + String(format: "%02d",
+                                      Int(playback.currentTimeSeconds) % 60))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(Theme.silver)
+                            .allowsHitTesting(false)
+                        ThinProgressBar(
+                            value: playback.currentTimeSeconds / duration,
+                            height: 5)
+                            .allowsHitTesting(false)
+                    }
+                    Spacer(minLength: 0)
+                    controlButton("captions.bubble", label: "Subtitrări") {
+                        Task {
+                            await playback.refreshTracks()
+                            showSubtitlePicker = true
+                        }
+                    }
+                    if playback.hasExternalSubtitle {
+                        controlButton("timer",
+                                      label: "Sincronizare traducere") {
+                            showSubtitleSync = true
+                        }
+                    }
+                    if playback.isPictureInPicturePossible {
+                        controlButton("pip.enter",
+                                      label: "Fereastră mică (Picture in Picture)") {
+                            playback.startPictureInPicture()
+                        }
+                    }
+                }
             }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 18)
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 16)
     }
 
     private func controlButton(_ systemImage: String, label: String,
