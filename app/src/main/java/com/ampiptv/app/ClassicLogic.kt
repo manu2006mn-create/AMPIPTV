@@ -47,6 +47,21 @@ object ClassicLogic {
         virtualOffsetRegex.find(json)?.groupValues?.get(1)?.toLongOrNull()
             ?.coerceIn(0L, 86_400L)
 
+    private val virtualEndRegex =
+        Regex("\"sfarsitRedareSecunde\"\\s*:\\s*(\\d+)")
+
+    /** Secunda din fișier la care se trece la episodul următor
+     *  (înainte de genericul de final sărit), din JSON-ul canalului. */
+    fun virtualPlaybackEndSeconds(json: String): Long? =
+        virtualEndRegex.find(json)?.groupValues?.get(1)?.toLongOrNull()
+            ?.coerceIn(0L, 86_400L)
+
+    /** A ajuns redarea la finalul efectiv al episodului virtual? */
+    fun shouldAdvanceVirtual(positionSeconds: Long,
+                             endSeconds: Long?): Boolean =
+        endSeconds != null && endSeconds > 0 &&
+            positionSeconds >= endSeconds - 1
+
     fun virtualEndAction(
         isVirtualChannel: Boolean,
         playedSeconds: Long,

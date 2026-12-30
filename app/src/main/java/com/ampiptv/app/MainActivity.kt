@@ -143,6 +143,10 @@ class MainActivity : AppCompatActivity() {
     private var playbackRetryCount = 0
     /** Finaluri suspect de rapide consecutive la canalul virtual curent. */
     private var virtualQuickEndCount = 0
+    /** Secunda (ms) din episodul virtual la care trecem la următorul,
+     *  înainte de genericul de final; null = fără sărit final. */
+    private var virtualPlaybackEndMs: Long? = null
+    private var virtualOutroRunnable: Runnable? = null
     private var playbackTimeoutRunnable: Runnable? = null
     private var playbackFailureDialogShown = false
     // Măsurare pornire: momentul pregătirii media, pentru log-ul
@@ -2882,6 +2886,8 @@ class MainActivity : AppCompatActivity() {
         listSelection = playingIndex
         playbackRetryCount = 0
         virtualQuickEndCount = 0
+        virtualPlaybackEndMs = null
+        cancelVirtualOutroCheck()
         playbackFailureDialogShown = false
         val channel = ctx.items[playingIndex]
         store.saveLastChannel(channel.favoriteKey, channel.group)
@@ -2941,7 +2947,7 @@ class MainActivity : AppCompatActivity() {
                 setSpinnerVisible(true)
                 if (overlay == Overlay.NONE) showInfoBar()
                 loadChannelMedia(channel, startPositionMs = 0L,
-                    playWhenReady = true)
+                    playWhenReady = true, virtualAdvance = true)
             }
             ClassicLogic.VirtualEndAction.SHOW_ERROR -> {
                 // Reîncărcările au eșuat repetat: mesaj clar cu
@@ -3033,7 +3039,8 @@ class MainActivity : AppCompatActivity() {
         channel: Channel,
         startPositionMs: Long,
         playWhenReady: Boolean,
-        subtitlesDisabled: Boolean = false
+        subtitlesDisabled: Boolean = false,
+        virtualAdvance: Boolean = false
     ) {
         // Canal virtual 24/7 la pornire/reîncărcare: cerem serverului
         // secunda curentă din episod (intro sărit inclus, ex. Simsala
@@ -3045,19 +3052,31 @@ class MainActivity : AppCompatActivity() {
             setSpinnerVisible(true)
             val generation = ++mediaLoadGeneration
             io.execute {
+                var endSeconds: Long? = null
                 val offsetSeconds = try {
                     val separator = if (channel.url.contains('?')) "&" else "?"
+                    // La trecerea automată cerem programul de peste
+                    // 2 secunde, ca serverul să dea episodul următor,
+                    // nu tot episodul care tocmai se termină.
+                    val la = if (virtualAdvance) {
+                        "&la=" + java.net.URLEncoder.encode(
+                            java.time.Instant.now().plusSeconds(2)
+                                .toString(), "UTF-8")
+                    } else ""
                     val json = java.net.URL(
-                        channel.url + separator + "format=json"
+                        channel.url + separator + "format=json" + la
                     ).openConnection().apply {
                         connectTimeout = 5_000
                         readTimeout = 5_000
                     }.getInputStream().bufferedReader(Charsets.UTF_8)
                         .use { it.readText() }
+                    endSeconds =
+                        ClassicLogic.virtualPlaybackEndSeconds(json)
                     ClassicLogic.virtualStartOffsetSeconds(json)
                 } catch (_: Exception) {
                     null
                 }
+                virtualPlaybackEndMs = endSeconds?.times(1000L)
                 main.post {
                     if (generation != mediaLoadGeneration) return@post
                     if (currentChannel() != channel) return@post
@@ -3065,12 +3084,46 @@ class MainActivity : AppCompatActivity() {
                         channel, (offsetSeconds ?: 0L) * 1000L,
                         playWhenReady, subtitlesDisabled
                     )
+                    scheduleVirtualOutroCheck(channel)
                 }
             }
             return
         }
         loadChannelMediaAt(channel, startPositionMs, playWhenReady,
             subtitlesDisabled)
+    }
+
+    /** Urmărește finalul efectiv al episodului virtual: la genericul
+     *  de final sărit trece automat la episodul următor. */
+    private fun scheduleVirtualOutroCheck(channel: Channel) {
+        cancelVirtualOutroCheck()
+        if (virtualPlaybackEndMs == null) return
+        val runnable = object : Runnable {
+            override fun run() {
+                if (currentChannel() != channel || screen != Screen.TV) {
+                    return
+                }
+                val positionSeconds =
+                    (player?.currentPosition ?: 0L) / 1000L
+                val endSeconds = virtualPlaybackEndMs?.div(1000L)
+                if (player?.isPlaying == true &&
+                    ClassicLogic.shouldAdvanceVirtual(
+                        positionSeconds, endSeconds)
+                ) {
+                    virtualPlaybackEndMs = null
+                    handlePlaybackEnded()
+                    return
+                }
+                main.postDelayed(this, 500L)
+            }
+        }
+        virtualOutroRunnable = runnable
+        main.postDelayed(runnable, 500L)
+    }
+
+    private fun cancelVirtualOutroCheck() {
+        virtualOutroRunnable?.let { main.removeCallbacks(it) }
+        virtualOutroRunnable = null
     }
 
     private fun loadChannelMediaAt(

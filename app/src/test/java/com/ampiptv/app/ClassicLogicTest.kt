@@ -286,4 +286,15 @@ class ClassicLogicTest {
         assertNull(ClassicLogic.virtualStartOffsetSeconds("{}"))
         assertNull(ClassicLogic.virtualStartOffsetSeconds("nu e json"))
     }
+
+    @Test
+    fun `finalul efectiv sare genericul de sfarsit`() {
+        // Andersen Ep 02: intro 60 + efectiv, final 60 sărit.
+        assertEquals(1500L, ClassicLogic.virtualPlaybackEndSeconds(
+            """{"acum":{"offsetSecunde":60,"sfarsitRedareSecunde":1500}}"""))
+        assertNull(ClassicLogic.virtualPlaybackEndSeconds("{}"))
+        assertTrue(ClassicLogic.shouldAdvanceVirtual(1499, 1500))
+        assertFalse(ClassicLogic.shouldAdvanceVirtual(1400, 1500))
+        assertFalse(ClassicLogic.shouldAdvanceVirtual(2000, null))
+    }
 }
