@@ -113,6 +113,8 @@ class MainActivity : AppCompatActivity() {
     /** Ziua afișată în panoul Program: -1 ieri, 0 azi, +1 mâine, +2. */
     private var programmeDayOffset = 0
     private var playerOverlay: View? = null
+    /** Linia de ajutor din overlay se arată doar la prima deschidere. */
+    private var playerHintShown = false
     private var programmePanel: View? = null
     private var playerFrame: FrameLayout? = null
     // Mini-player: aceeași instanță ExoPlayer, mutată între fullscreen și
@@ -168,6 +170,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun dp(v: Int): Int = (v * uiScale * resources.displayMetrics.density).toInt()
     private fun sp(v: Float): Float = v * uiScale
+
+    /** Înălțimea ecranului în dp reali (Thomson Fire TV: de obicei 540 sau 720). */
+    private fun screenHeightDp(): Float =
+        resources.displayMetrics.heightPixels / resources.displayMetrics.density
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -448,12 +454,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun searchInput(hintText: String): EditText = EditText(this).apply {
         hint = hintText
-        textSize = sp(16f)
+        textSize = sp(17f)
         setSingleLine(true)
         setTextColor(textMain)
         setHintTextColor(textDim)
         setBackgroundResource(R.drawable.input_bg)
-        setPadding(dp(20), dp(11), dp(20), dp(11))
+        setPadding(dp(22), dp(14), dp(22), dp(14))
         layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         )
@@ -469,14 +475,19 @@ class MainActivity : AppCompatActivity() {
 
     private fun contentColumn(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(22), dp(18), dp(22), dp(14))
+        // Ancorat sus, cu margini sigure pentru overscan-ul TV: conținutul
+        // nu are voie să fie centrat sau împins în afara ecranului.
+        gravity = Gravity.TOP
+        clipChildren = true
+        clipToPadding = true
+        setPadding(dp(26), dp(16), dp(30), dp(12))
         layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
     }
 
     private fun screenTitle(title: String, subtitle: String): LinearLayout =
         LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(label(title, 32f, textMain, bold = true, maxLines = 1))
+            addView(label(title, 34f, textMain, bold = true, maxLines = 1))
             if (subtitle.isNotEmpty()) {
                 addView(label(subtitle, 14f, textDim).apply {
                     setPadding(0, dp(2), 0, dp(10))
@@ -490,7 +501,41 @@ class MainActivity : AppCompatActivity() {
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
         )
         setHasFixedSize(false)
+        // Lista însăși nu fură focusul; rândurile/cardurile îl primesc.
+        isFocusable = false
+        clipToPadding = false
+        setPadding(dp(4), dp(6), dp(4), dp(10))
     }
+
+    /** Rând orizontal de carduri mari pentru TV (Acasă). */
+    private fun horizontalCards(heightDp: Int): RecyclerView = RecyclerView(this).apply {
+        layoutManager = LinearLayoutManager(
+            this@MainActivity, RecyclerView.HORIZONTAL, false
+        )
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(heightDp)
+        )
+        isFocusable = false
+        clipChildren = false
+        clipToPadding = false
+        setPadding(dp(4), dp(6), dp(4), dp(6))
+    }
+
+    /** Antet de secțiune pe Acasă: titlu mare + indiciu de navigare. */
+    private fun sectionHeader(title: String): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(38)
+            ).apply { topMargin = dp(8) }
+            addView(label(title, 21f, textMain, bold = true, maxLines = 1).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+                )
+            })
+            addView(label("◀  ▶", 14f, textDim))
+        }
 
     private fun spinner(sizeDp: Int = 44): ProgressBar = ProgressBar(this).apply {
         indeterminateTintList = ColorStateList.valueOf(accent)
@@ -541,11 +586,14 @@ class MainActivity : AppCompatActivity() {
             .take(limit)
     }
 
-    /** Fără istoric: recomandări din listă (întâi canalele live). */
+    /**
+     * Fără istoric: recomandări din listă — filme/desene întâi (cu
+     * poster/logo pe carduri când există), apoi canale live.
+     */
     private fun recommendations(limit: Int = 12): List<Channel> {
+        val vod = channels.filter { it.section != Section.LIVE }
         val live = channels.filter { it.section == Section.LIVE }
-        val source = if (live.isNotEmpty()) live else channels
-        return source.distinctBy { it.favoriteKey }.take(limit)
+        return (vod + live).distinctBy { it.favoriteKey }.take(limit)
     }
 
     private fun starText(channel: Channel): String =
@@ -1248,16 +1296,18 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val frame = FrameLayout(this).apply { setBackgroundColor(bg) }
+        // Rezervăm spațiu real sub conținut, ca mini-playerul să nu acopere
+        // ultimul rând de carduri / lista de canale.
         root.setPadding(
-            root.paddingLeft, root.paddingTop, root.paddingRight, dp(104)
+            root.paddingLeft, root.paddingTop, root.paddingRight, dp(112)
         )
         frame.addView(root, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ))
         frame.addView(buildMiniPlayerBar(channel, exo), FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(104),
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(96),
             Gravity.BOTTOM
-        ).apply { setMargins(dp(16), 0, dp(16), dp(10)) })
+        ).apply { setMargins(dp(18), 0, dp(18), dp(12)) })
         setContentView(frame)
     }
 
@@ -1340,8 +1390,8 @@ class MainActivity : AppCompatActivity() {
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(panel)
-            setPadding(dp(14), dp(18), dp(14), dp(14))
-            layoutParams = LinearLayout.LayoutParams(dp(212), ViewGroup.LayoutParams.MATCH_PARENT)
+            setPadding(dp(16), dp(20), dp(16), dp(16))
+            layoutParams = LinearLayout.LayoutParams(dp(228), ViewGroup.LayoutParams.MATCH_PARENT)
         }
         bar.addView(logoView(21f).apply { setPadding(dp(8), 0, 0, dp(18)) })
 
@@ -1349,11 +1399,11 @@ class MainActivity : AppCompatActivity() {
             val isActive = nav == active
             return Button(this).apply {
                 text = title
-                textSize = sp(16f)
+                textSize = sp(17f)
                 setTextColor(if (isActive) textMain else silver)
                 isAllCaps = false
                 gravity = Gravity.CENTER_VERTICAL or Gravity.START
-                setPadding(dp(16), dp(10), dp(14), dp(10))
+                setPadding(dp(18), dp(12), dp(14), dp(12))
                 minHeight = 0
                 minimumHeight = 0
                 // Activ = pastilă închisă evidențiată; focus = albastru + contur argintiu.
@@ -1481,7 +1531,10 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ---------- Acasă: pastilă acțiuni, listă, hero compact, carduri, grupuri ----------
+    // ---------- Acasă TV: hero complet + rânduri de carduri mari ----------
+    // Înălțimi deterministe, calculate pentru ecranul TV (540/720dp) și
+    // pentru spațiul rezervat mini-playerului: hero-ul și ambele rânduri
+    // sunt vizibile fără scroll, nimic nu e împins în afara ecranului.
     private fun showHome() {
         screen = Screen.HOME
         focusedChannel = null
@@ -1490,14 +1543,22 @@ class MainActivity : AppCompatActivity() {
         root.addView(divider())
 
         val content = contentColumn()
-        // Sus, pastilă plutitoare dreapta cu acțiuni reale.
+        val tallScreen = screenHeightDp() > 800f
+        val hasMiniPlayer = miniChannel != null && player != null
+
+        // Sus-dreapta: pastilă plutitoare cu acțiuni reale, înălțime fixă.
         val topRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(46)
+            )
         }
-        topRow.addView(View(this), LinearLayout.LayoutParams(
-            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
-        ))
+        topRow.addView(label("Acasă", 24f, textMain, bold = true, maxLines = 1).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+            )
+        })
         topRow.addView(topActionPill(includeAccount = true))
         content.addView(topRow)
 
@@ -1505,8 +1566,8 @@ class MainActivity : AppCompatActivity() {
         content.addView(bigButton(
             "▦   Lista: Lista din panou · ${channels.size} canale · ${groups().size} grupuri"
         ) { showAccountDialog() }, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(12) })
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(52)
+        ).apply { topMargin = dp(8) })
 
         if (channels.isEmpty()) {
             content.addView(emptyState(
@@ -1521,49 +1582,60 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        // Hero compact pentru TV: ilustrație TV/play albastru-argintiu,
-        // titlu, subtitlu și buton mare spre Catalog.
+        // Hero mare pentru TV: texte stânga, ilustrație TV/play dreapta,
+        // buton mare focalizabil. Înălțime fixă, mai mică doar când
+        // mini-playerul ocupă partea de jos a ecranului.
+        val heroHeight = when {
+            tallScreen -> 252
+            hasMiniPlayer -> 156
+            else -> 192
+        }
         val hero = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setBackgroundResource(R.drawable.hero_bg)
-            setPadding(dp(24), dp(16), dp(24), dp(16))
+            setPadding(dp(30), dp(18), dp(30), dp(18))
             layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(14) }
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(heroHeight)
+            ).apply { topMargin = dp(12) }
         }
         val heroTexts = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+                0, ViewGroup.LayoutParams.MATCH_PARENT, 1f
             )
         }
         heroTexts.addView(label(
             "Toate canalele tale preferate într-o singură aplicație",
-            26f, textMain, bold = true, maxLines = 2
+            if (tallScreen) 32f else 27f, textMain, bold = true, maxLines = 2
         ))
         heroTexts.addView(label(
-            "Canale live, filme și seriale din lista ta, cu ghid TV și favorite.",
+            "Canale live, filme și desene din lista ta, cu ghid TV, " +
+                "favorite și subtitrări în română.",
             15f, textDim, maxLines = 2
-        ).apply { setPadding(0, dp(6), dp(16), dp(14)) })
+        ).apply { setPadding(0, dp(7), dp(20), dp(14)) })
         heroTexts.addView(bigButton("▶  Începe vizionarea", primary = true) {
             showCatalog()
         }.apply {
             gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(
-                dp(300), ViewGroup.LayoutParams.WRAP_CONTENT
-            )
+            textSize = sp(17f)
+            layoutParams = LinearLayout.LayoutParams(dp(320), dp(54))
         })
         hero.addView(heroTexts)
         hero.addView(ImageView(this).apply {
             setImageResource(R.drawable.ic_hero_tv)
             scaleType = ImageView.ScaleType.FIT_CENTER
             contentDescription = null
-            layoutParams = LinearLayout.LayoutParams(dp(190), dp(132))
+            layoutParams = LinearLayout.LayoutParams(
+                dp(if (tallScreen) 300 else 238),
+                dp(if (tallScreen) 208 else 150)
+            )
         })
         content.addView(hero)
 
-        // „Cele mai vizionate” din istoric; fără istoric, recomandări din listă.
+        // „Cele mai vizionate” din istoric; fără istoric, recomandări
+        // (filme/desene întâi, cu poster/logo când există, apoi live).
         val watched = mostWatched()
         val cards: List<Pair<Channel, String>> = if (watched.isNotEmpty()) {
             watched.map { (ch, stat) ->
@@ -1573,35 +1645,25 @@ class MainActivity : AppCompatActivity() {
         } else {
             recommendations().map { it to it.group }
         }
-        content.addView(label(
-            if (watched.isNotEmpty()) "Cele mai vizionate" else "Recomandate pentru tine",
-            20f, textMain, bold = true
-        ).apply { setPadding(0, dp(14), 0, dp(8)) })
-
-        val cardList = RecyclerView(this).apply {
-            layoutManager = LinearLayoutManager(
-                this@MainActivity, RecyclerView.HORIZONTAL, false
-            )
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(150)
-            )
-            clipToPadding = false
-            setPadding(dp(4), dp(4), dp(4), dp(4))
+        content.addView(sectionHeader(
+            if (watched.isNotEmpty()) "Cele mai vizionate" else "Recomandate pentru tine"
+        ))
+        val cardList = horizontalCards(if (tallScreen) 188 else 150).apply {
             adapter = CardAdapter(cards) { list, index ->
                 play(list, index, Screen.HOME)
             }.also { visibleAdapter = it }
         }
         content.addView(cardList)
 
-        content.addView(label("Grupuri", 20f, textMain, bold = true).apply {
-            setPadding(0, dp(10), 0, dp(6))
-        })
-        val groupList = verticalList().apply {
-            adapter = GroupAdapter(groups()) { group ->
+        // Grupuri ca carduri mari orizontale (Filme, Desene Animate etc.),
+        // nu listă verticală înghesuită sub hero.
+        content.addView(sectionHeader("Grupuri"))
+        val groupCards = horizontalCards(if (tallScreen) 138 else 110).apply {
+            adapter = GroupCardAdapter(groups()) { group ->
                 showGroup(group, Nav.HOME)
             }
         }
-        content.addView(groupList)
+        content.addView(groupCards)
 
         root.addView(content)
         setScreenContent(root)
@@ -2088,11 +2150,11 @@ class MainActivity : AppCompatActivity() {
         fun overlayAction(text: String, action: () -> Unit): Button =
             Button(this).apply {
                 this.text = text
-                textSize = sp(13.5f)
-                setTextColor(silver)
+                textSize = sp(15f)
+                setTextColor(textMain)
                 isAllCaps = false
                 gravity = Gravity.CENTER
-                setPadding(dp(11), dp(7), dp(11), dp(7))
+                setPadding(dp(16), dp(9), dp(16), dp(9))
                 minHeight = 0
                 minimumHeight = 0
                 minWidth = 0
@@ -2103,23 +2165,38 @@ class MainActivity : AppCompatActivity() {
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { marginEnd = dp(6) }
+                ).apply { marginEnd = dp(8) }
                 setOnClickListener { action() }
             }
 
+        // Compact și translucid: un rând titlu + chip-uri, un rând de
+        // butoane mari lizibile de la distanță; se ascunde automat.
         val overlay = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.argb(190, 5, 11, 20))
-            setPadding(dp(24), dp(16), dp(24), dp(16))
+            setBackgroundResource(R.drawable.overlay_bg)
+            setPadding(dp(20), dp(12), dp(20), dp(12))
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP or Gravity.START
-            )
+            ).apply { setMargins(dp(18), dp(14), dp(18), 0) }
         }
-        val chips = LinearLayout(this).apply {
+        val titleRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
+        val logoBox = createLogoBox(50, 21f)
+        titleRow.addView(logoBox.frame)
+        val titleTexts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+            ).apply { marginStart = dp(14) }
+        }
+        val title = label("", 24f, textMain, bold = true, maxLines = 1)
+        val programme = label("Program indisponibil", 15f, silver, maxLines = 1)
+        titleTexts.addView(title)
+        titleTexts.addView(programme)
+        titleRow.addView(titleTexts)
         val groupChip = label("", 13f, silver, bold = true, maxLines = 1).apply {
             setBackgroundResource(R.drawable.chip_bg)
             setPadding(dp(14), dp(5), dp(14), dp(5))
@@ -2132,39 +2209,17 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { marginStart = dp(10) }
         }
-        chips.addView(groupChip)
-        chips.addView(liveBadge)
-        overlay.addView(chips)
-
-        val titleRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(12), 0, 0)
-        }
-        val logoBox = createLogoBox(58, 24f)
-        titleRow.addView(logoBox.frame)
-        val titleTexts = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
-            ).apply { marginStart = dp(16) }
-        }
-        val title = label("", 27f, textMain, bold = true, maxLines = 1)
-        val programme = label("Program indisponibil", 16f, silver, maxLines = 2)
-        titleTexts.addView(title)
-        titleTexts.addView(programme)
-        titleRow.addView(titleTexts)
+        titleRow.addView(groupChip)
+        titleRow.addView(liveBadge)
         overlay.addView(titleRow)
 
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundResource(R.drawable.chip_bg)
-            setPadding(dp(8), dp(7), dp(0), dp(7))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(14) }
+            ).apply { topMargin = dp(10) }
         }
         actions.addView(overlayAction("▲ Anterior") { startChannel(playerIndex - 1) })
         actions.addView(overlayAction("▼ Următor") { startChannel(playerIndex + 1) })
@@ -2185,7 +2240,12 @@ class MainActivity : AppCompatActivity() {
         actions.addView(overlayAction("Program") { toggleProgrammePanel() })
         overlay.addView(actions)
 
-        val hint = label("", 13f, textDim).apply { setPadding(0, dp(10), 0, 0) }
+        // Ajutor scurt doar la prima deschidere a playerului în sesiune.
+        val hint = label("", 13f, textDim).apply {
+            setPadding(0, dp(8), 0, 0)
+            visibility = if (playerHintShown) View.GONE else View.VISIBLE
+        }
+        playerHintShown = true
         overlay.addView(hint)
 
         playerTitle = title
@@ -2337,14 +2397,11 @@ class MainActivity : AppCompatActivity() {
         val now = System.currentTimeMillis()
         val current = epg?.nowProgramme(channel, now)
         playerProgramme?.text = if (current == null) {
-            "Program indisponibil"
+            if (channel.section == Section.LIVE) "Program indisponibil"
+            else channel.group
         } else {
-            val next = epg?.nextProgramme(channel, now)
-            val nextText = next?.let {
-                "\nUrmează ${formatTime(it.startMs)}: ${it.title}"
-            }.orEmpty()
             "▶ ${current.title} · ${formatTime(current.startMs)}–" +
-                "${formatTime(current.stopMs)}$nextText"
+                formatTime(current.stopMs)
         }
     }
 
@@ -2355,7 +2412,7 @@ class MainActivity : AppCompatActivity() {
         overlay.animate().cancel()
         overlay.visibility = View.VISIBLE
         overlay.alpha = 1f
-        main.postDelayed(hideOverlayRunnable, 4_000)
+        main.postDelayed(hideOverlayRunnable, 3_500)
     }
 
     /** Eliberare completă: fullscreen, mini-player și instanța ExoPlayer. */
@@ -2874,9 +2931,9 @@ class MainActivity : AppCompatActivity() {
         val inner = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(9), dp(14), dp(9))
+            setPadding(dp(16), dp(12), dp(16), dp(12))
         }
-        inner.addView(createLogoBox(56, 22f).frame)
+        inner.addView(createLogoBox(64, 24f).frame)
         val texts = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -2886,7 +2943,7 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        nameRow.addView(label("", 17f, textMain, bold = true, maxLines = 1).apply {
+        nameRow.addView(label("", 19f, textMain, bold = true, maxLines = 1).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
             )
@@ -2901,8 +2958,8 @@ class MainActivity : AppCompatActivity() {
             ).apply { marginStart = dp(9) }
         })
         texts.addView(nameRow)
-        texts.addView(label("", 13f, textDim, maxLines = 1).apply {
-            setPadding(0, dp(2), 0, 0)
+        texts.addView(label("", 14f, textDim, maxLines = 1).apply {
+            setPadding(0, dp(3), 0, 0)
         })
         texts.addView(label("", 12f, textDim, maxLines = 1).apply {
             visibility = View.GONE
@@ -2926,13 +2983,13 @@ class MainActivity : AppCompatActivity() {
         })
         texts.addView(progress)
         inner.addView(texts)
-        inner.addView(label("", 22f, starDim).apply {
+        inner.addView(label("", 24f, starDim).apply {
             gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(dp(40), ViewGroup.LayoutParams.WRAP_CONTENT)
+            layoutParams = LinearLayout.LayoutParams(dp(44), ViewGroup.LayoutParams.WRAP_CONTENT)
         })
         row.addView(inner)
         row.addView(horizontalSeparator().apply {
-            (layoutParams as LinearLayout.LayoutParams).marginStart = dp(82)
+            (layoutParams as LinearLayout.LayoutParams).marginStart = dp(94)
         })
         return ChannelHolder(row)
     }
@@ -2976,11 +3033,14 @@ class MainActivity : AppCompatActivity() {
             holder.star.setTextColor(starColor(channel))
             true
         }
-        holder.row.setOnFocusChangeListener { _, hasFocus ->
+        holder.row.setOnFocusChangeListener { view, hasFocus ->
             if (hasFocus) {
                 focusedChannel = channel
                 focusedStar = holder.star
             }
+            val scale = if (hasFocus) 1.012f else 1f
+            view.animate().scaleX(scale).scaleY(scale).setDuration(110).start()
+            view.translationZ = if (hasFocus) dp(4).toFloat() else 0f
         }
     }
 
@@ -3006,27 +3066,27 @@ class MainActivity : AppCompatActivity() {
         val inner = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(10), dp(14), dp(10))
+            setPadding(dp(16), dp(13), dp(16), dp(13))
         }
         inner.addView(ImageView(this).apply {
             setImageResource(R.drawable.ic_folder_outline)
             scaleType = ImageView.ScaleType.FIT_CENTER
-            layoutParams = LinearLayout.LayoutParams(dp(46), dp(40))
+            layoutParams = LinearLayout.LayoutParams(dp(52), dp(44))
         })
         val texts = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 .apply { marginStart = dp(14) }
         }
-        texts.addView(label("", 17f, textMain, bold = true, maxLines = 1))
-        texts.addView(label("", 13f, textDim, maxLines = 1).apply {
+        texts.addView(label("", 19f, textMain, bold = true, maxLines = 1))
+        texts.addView(label("", 14f, textDim, maxLines = 1).apply {
             setPadding(0, dp(2), 0, 0)
         })
         inner.addView(texts)
         inner.addView(label("›", 24f, textDim))
         row.addView(inner)
         row.addView(horizontalSeparator().apply {
-            (layoutParams as LinearLayout.LayoutParams).marginStart = dp(72)
+            (layoutParams as LinearLayout.LayoutParams).marginStart = dp(84)
         })
         return GroupHolder(row)
     }
@@ -3040,11 +3100,14 @@ class MainActivity : AppCompatActivity() {
         holder.name.text = group
         holder.count.text = if (count == 1) "1 element" else "$count elemente"
         holder.row.setOnClickListener { onClick() }
-        holder.row.setOnFocusChangeListener { _, hasFocus ->
+        holder.row.setOnFocusChangeListener { view, hasFocus ->
             if (hasFocus) {
                 focusedChannel = null
                 focusedStar = null
             }
+            val scale = if (hasFocus) 1.012f else 1f
+            view.animate().scaleX(scale).scaleY(scale).setDuration(110).start()
+            view.translationZ = if (hasFocus) dp(4).toFloat() else 0f
         }
     }
 
@@ -3084,6 +3147,61 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Carduri mari de grupuri pe Acasă (Filme, Desene Animate etc.). */
+    private inner class GroupCardAdapter(
+        private val items: List<Pair<String, Int>>,
+        private val onPick: (String) -> Unit
+    ) : RecyclerView.Adapter<GroupCardAdapter.Holder>() {
+
+        inner class Holder(val card: LinearLayout) : RecyclerView.ViewHolder(card) {
+            val name: TextView = card.getChildAt(1) as TextView
+            val count: TextView = card.getChildAt(2) as TextView
+        }
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
+            val card = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_VERTICAL
+                setBackgroundResource(R.drawable.card_bg)
+                setPadding(dp(18), dp(12), dp(18), dp(12))
+                isFocusable = true
+                isFocusableInTouchMode = false
+                layoutParams = RecyclerView.LayoutParams(
+                    dp(232), ViewGroup.LayoutParams.MATCH_PARENT
+                ).apply { marginEnd = dp(14) }
+            }
+            card.addView(ImageView(this@MainActivity).apply {
+                setImageResource(R.drawable.ic_folder_outline)
+                scaleType = ImageView.ScaleType.FIT_START
+                layoutParams = LinearLayout.LayoutParams(dp(44), dp(36))
+            })
+            card.addView(label("", 19f, textMain, bold = true, maxLines = 1).apply {
+                setPadding(0, dp(8), 0, dp(2))
+            })
+            card.addView(label("", 14f, textDim, maxLines = 1))
+            return Holder(card)
+        }
+
+        override fun getItemCount(): Int = items.size
+
+        override fun onBindViewHolder(holder: Holder, position: Int) {
+            val (group, count) = items[position]
+            holder.name.text = group
+            holder.count.text =
+                if (count == 1) "1 element" else "$count elemente"
+            holder.card.setOnClickListener { onPick(group) }
+            holder.card.setOnFocusChangeListener { view, hasFocus ->
+                if (hasFocus) {
+                    focusedChannel = null
+                    focusedStar = null
+                }
+                val scale = if (hasFocus) 1.05f else 1f
+                view.animate().scaleX(scale).scaleY(scale).setDuration(120).start()
+                view.translationZ = if (hasFocus) dp(6).toFloat() else 0f
+            }
+        }
+    }
+
     /** Carduri orizontale „Cele mai vizionate” / recomandări. */
     private inner class CardAdapter(
         private val items: List<Pair<Channel, String>>,
@@ -3105,13 +3223,13 @@ class MainActivity : AppCompatActivity() {
                 isFocusable = true
                 isFocusableInTouchMode = false
                 layoutParams = RecyclerView.LayoutParams(
-                    dp(152), ViewGroup.LayoutParams.MATCH_PARENT
+                    dp(178), ViewGroup.LayoutParams.MATCH_PARENT
                 ).apply { marginEnd = dp(12) }
             }
-            cardLayout.addView(createLogoBox(58, 24f).frame.apply {
+            cardLayout.addView(createLogoBox(70, 26f).frame.apply {
                 (layoutParams as LinearLayout.LayoutParams).gravity = Gravity.CENTER_HORIZONTAL
             })
-            cardLayout.addView(label("", 15f, textMain, bold = true, maxLines = 2).apply {
+            cardLayout.addView(label("", 16f, textMain, bold = true, maxLines = 2).apply {
                 gravity = Gravity.CENTER
                 setPadding(0, dp(9), 0, dp(2))
             })
@@ -3141,8 +3259,9 @@ class MainActivity : AppCompatActivity() {
                     focusedChannel = channel
                     focusedStar = null
                 }
-                val scale = if (hasFocus) 1.04f else 1f
+                val scale = if (hasFocus) 1.06f else 1f
                 view.animate().scaleX(scale).scaleY(scale).setDuration(120).start()
+                view.translationZ = if (hasFocus) dp(6).toFloat() else 0f
             }
         }
     }

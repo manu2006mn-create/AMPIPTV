@@ -50,13 +50,23 @@ pusă din panou existau deja și sunt refolosite ca atare.
   Secțiunea activă e pastilă închisă evidențiată cu accent, focusul D-pad
   e albastru cu contur argintiu. Interfața e scalată după înălțimea
   ecranului, indiferent de densitatea raportată de stick.
-- **Acasă:** sus pastilă plutitoare dreapta cu acțiuni reale
-  (reîmprospătare listă, setări, cont), pastilă lată „Lista: Lista din
-  panou · N canale · M grupuri” (fără URL), hero compact cu ilustrație
-  TV/play albastru-argintiu, titlul „Toate canalele tale preferate
-  într-o singură aplicație” și buton mare „Începe vizionarea” spre
-  Catalog. Dedesubt „Cele mai vizionate” (carduri din istoricul local;
-  fără istoric, „Recomandate pentru tine”) și „Grupuri”.
+- **Acasă (variantă Smart TV, 1.2.4):** titlu + pastilă plutitoare
+  sus-dreapta cu acțiuni reale (reîmprospătare listă, setări, cont),
+  pastilă lată „Lista: Lista din panou · N canale · M grupuri” (fără
+  URL), hero mare cu ilustrație TV/play albastru-argintiu, titlul
+  „Toate canalele tale preferate într-o singură aplicație”, subtitlu și
+  buton mare „Începe vizionarea” spre Catalog. Dedesubt, vizibile fără
+  scroll pe TV 1080p (inclusiv cu mini-playerul deschis): „Cele mai
+  vizionate” / „Recomandate pentru tine” ca rând de carduri mari
+  (filme/desene întâi, cu poster/logo când există) și „Grupuri” ca
+  carduri mari orizontale. Cardurile se măresc ușor și au contur
+  argintiu la focusul cu telecomanda. Înălțimile Acasă sunt fixe,
+  calculate pentru înălțimea ecranului TV și overscan.
+- **Player TV (1.2.4):** overlay compact și translucid sus (titlu,
+  program pe o linie, chip grup + ÎN DIRECT/FILM, butoane mari
+  Anterior/Următor/Pauză/±10s/Favorite/CC/Audio/Program), cu
+  auto-ascundere după ~3,5 secunde; linia de ajutor cu tastele apare
+  doar la prima deschidere a playerului.
 - **Catalog:** titlu mare, tab „Canale” accent subliniat, câmp pastilă
   „Numele grupului”, grupuri ca rânduri plate: folder outline, nume,
   „N elemente” dedesubt, separator fin.
