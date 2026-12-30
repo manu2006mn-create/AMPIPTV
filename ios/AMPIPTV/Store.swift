@@ -218,6 +218,32 @@ final class Store {
         }
     }
 
+    // MARK: - Sincronizare traducere externă (per titlu)
+
+    /// Decalajul memorat pentru titlul acesta; implicit 0 (fără
+    /// decalaj) dacă nu s-a reglat niciodată. Pozitiv = traducerea
+    /// apare mai devreme, negativ = mai târziu.
+    func subtitleOffsetSeconds(title: String) -> Double {
+        SubtitleSync.clamped(
+            defaults.double(forKey: Self.subtitleOffsetKey(title: title)))
+    }
+
+    func setSubtitleOffsetSeconds(_ seconds: Double, title: String) {
+        defaults.set(SubtitleSync.clamped(seconds),
+                     forKey: Self.subtitleOffsetKey(title: title))
+    }
+
+    private static func subtitleOffsetKey(title: String) -> String {
+        // Hash stabil între lansări (djb2), după numele titlului.
+        // Aceeași cheie ca în 1.2.4: reglajele salvate se păstrează.
+        var hash: UInt64 = 5381
+        for scalar in title.trimmingCharacters(in: .whitespaces)
+            .lowercased().unicodeScalars {
+            hash = hash &* 33 &+ UInt64(scalar.value)
+        }
+        return "subtitle_offset_\(hash)"
+    }
+
     // MARK: - Keychain
 
     private func keychainQuery() -> [String: Any] {

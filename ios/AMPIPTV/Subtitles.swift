@@ -69,6 +69,14 @@ enum WebVttParser {
         return candidate.text
     }
 
+    /// Replica activă ținând cont de reglajul de sincronizare:
+    /// offset pozitiv = traducerea apare mai devreme (căutăm replica
+    /// de la timpul curent + decalaj), negativ = mai târziu.
+    static func text(at seconds: TimeInterval, offsetSeconds: Double,
+                     in cues: [SubtitleCue]) -> String? {
+        text(at: seconds + SubtitleSync.clamped(offsetSeconds), in: cues)
+    }
+
     private static func parseTiming(
         _ line: String
     ) -> (start: TimeInterval, end: TimeInterval)? {
@@ -117,5 +125,30 @@ enum WebVttParser {
             .replacingOccurrences(of: "&#39;", with: "'")
             .replacingOccurrences(of: "&amp;", with: "&")
             .trimmingCharacters(in: .whitespaces)
+    }
+}
+
+/// Reglajul de sincronizare a traducerii externe, ca pe Android:
+/// pași de 0,5s, interval −10s…+10s, implicit 0. Pozitiv =
+/// traducerea apare mai devreme, negativ = mai târziu.
+enum SubtitleSync {
+    static let minimumSeconds: Double = -10
+    static let maximumSeconds: Double = 10
+    static let stepSeconds: Double = 0.5
+
+    static func clamped(_ seconds: Double) -> Double {
+        min(maximumSeconds, max(minimumSeconds, seconds))
+    }
+
+    /// Eticheta reglajului, cu direcția clară pentru utilizator.
+    static func label(for seconds: Double) -> String {
+        let value = clamped(seconds)
+        let formatted = String(format: "%+.1f", value)
+            .replacingOccurrences(of: ".0", with: "")
+            .replacingOccurrences(of: ".", with: ",")
+            .replacingOccurrences(of: "-", with: "−")
+        if value > 0 { return "\(formatted) s (mai devreme)" }
+        if value < 0 { return "\(formatted) s (mai târziu)" }
+        return "0 s (fără decalaj)"
     }
 }

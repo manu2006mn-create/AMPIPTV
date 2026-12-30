@@ -71,7 +71,10 @@ aprobă și pune lista din panou, iar aplicația primește lista automat.
   / `#EXTVLCOPT:sub-file=`) pornesc automat cu traducerea română,
   afișată ca overlay sincronizat (AVPlayer nu încarcă singur VTT extern
   la MP4); se oprește/pornește din meniul Subtitrări („Română” /
-  „Fără subtitrare”), inclusiv în fullscreen. În fereastra PiP iOS
+  „Fără subtitrare”), inclusiv în fullscreen. Butonul „Sincronizare”
+  din bara de acțiuni (pictograma timer în fullscreen) deschide
+  „Sincronizare traducere” pentru filmele cu subtitrare externă.
+  În fereastra PiP iOS
   arată doar imaginea, fără overlay-ul de subtitrare.
   Controalele suprapuse dispar după ~4 secunde și revin la atingere;
   dublu-tap = fullscreen; mini-player jos la revenirea în listă
@@ -173,3 +176,16 @@ publică `AMPIPTV.ipa` în release-ul `ios-test`, cu link direct.
   adaugă playlisturi noi din interfață).
 - Unele streamuri cu codecuri neacceptate de AVPlayer (de ex. anumite
   MKV/HEVC) pot să nu pornească pe iPhone, chiar dacă merg pe Android.
+
+- **Sincronizare traducere (1.2.5):** la filmele cu subtitrare
+  externă (de ex. Herbie, unde traducerea venea cu ~2–3s în urmă),
+  butonul „Sincronizare” din bara de acțiuni a playerului — în
+  fullscreen pictograma timer — deschide foaia „Sincronizare
+  traducere”: valoarea curentă („Traducerea acum: +2,5 s (mai
+  devreme)”), replica de acum, „◀ Traducere mai devreme (+0,5s)”,
+  „Traducere mai târziu (−0,5s) ▶” și „Resetare la 0”. Pași de
+  0,5s, interval −10s…+10s, aplicat imediat pe overlay-ul WebVTT,
+  memorat per titlu (implicit 0); foaia rămâne deschisă la fiecare
+  apăsare. Pentru Herbie: 5 apăsări pe „mai devreme” = +2,5s.
+  Reglajul e doar pentru subtitrarea externă română; în fereastra
+  PiP iOS nu arată overlay-ul de subtitrare.

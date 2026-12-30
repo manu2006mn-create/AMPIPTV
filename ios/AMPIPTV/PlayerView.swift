@@ -34,6 +34,9 @@ final class PlaybackController: NSObject, ObservableObject {
     @Published private(set) var hasExternalSubtitle = false
     @Published private(set) var externalSubtitleEnabled = false
     @Published private(set) var currentSubtitleText: String?
+    /// Decalaj de sincronizare a traducerii externe, memorat per titlu.
+    /// Pozitiv = traducerea apare mai devreme; negativ = mai târziu.
+    @Published private(set) var subtitleOffsetSeconds: Double = 0
     /// Timp curent și durată (secunde), pentru bara de progres și
     /// seek -10/+10 la filme/VOD. La live durata e nil (stream infinit).
     @Published private(set) var currentTimeSeconds: Double = 0
@@ -179,6 +182,7 @@ final class PlaybackController: NSObject, ObservableObject {
         currentSubtitleText = nil
         hasExternalSubtitle = false
         externalSubtitleEnabled = false
+        subtitleOffsetSeconds = 0
         currentTimeSeconds = 0
         durationSeconds = nil
         if let player, let subtitleTimeObserver {
@@ -297,6 +301,27 @@ final class PlaybackController: NSObject, ObservableObject {
         updateCurrentSubtitleText()
     }
 
+    /// Eticheta reglajului, cu direcția clară pentru utilizator.
+    var subtitleOffsetLabel: String {
+        SubtitleSync.label(for: subtitleOffsetSeconds)
+    }
+
+    /// Reglează sincronizarea traducerii în pași de 0,5s
+    /// (interval −10s…+10s), memorat per titlu, aplicat imediat.
+    func adjustSubtitleOffset(by delta: Double) {
+        guard hasExternalSubtitle, let channel else { return }
+        subtitleOffsetSeconds = SubtitleSync.clamped(
+            subtitleOffsetSeconds + delta)
+        Store.shared.setSubtitleOffsetSeconds(subtitleOffsetSeconds,
+                                              title: channel.name)
+        if !externalSubtitleEnabled { selectExternalSubtitle() }
+        updateCurrentSubtitleText()
+    }
+
+    func resetSubtitleOffset() {
+        adjustSubtitleOffset(by: -subtitleOffsetSeconds)
+    }
+
     /// Pregătește subtitrarea externă a canalului nou: pornește
     /// implicit, cue-urile vechi sunt șterse imediat, descărcarea
     /// WebVTT de la adresa protejată rulează în fundal.
@@ -310,6 +335,8 @@ final class PlaybackController: NSObject, ObservableObject {
         let subtitleUrl = newChannel.subtitleUrl
             .flatMap { URL(string: $0) }
         hasExternalSubtitle = subtitleUrl != nil
+        subtitleOffsetSeconds = Store.shared.subtitleOffsetSeconds(
+            title: newChannel.name)
         // Comutatorul „Subtitrări automate” din Setări: oprit = traducerea
         // română nu mai pornește singură, dar rămâne în meniul Subtitrări.
         externalSubtitleEnabled = subtitleUrl != nil
@@ -359,8 +386,12 @@ final class PlaybackController: NSObject, ObservableObject {
             return
         }
         let seconds = player.currentTime().seconds
+        // Offset pozitiv = mai devreme: căutăm replica de la
+        // timpul curent + decalaj.
         let text = seconds.isFinite
-            ? WebVttParser.text(at: seconds, in: subtitleCues)
+            ? WebVttParser.text(at: seconds,
+                                offsetSeconds: subtitleOffsetSeconds,
+                                in: subtitleCues)
             : nil
         if text != currentSubtitleText {
             currentSubtitleText = text
@@ -882,6 +913,7 @@ struct PlayerView: View {
     @State private var hideOverlayTask: Task<Void, Never>?
     @State private var showSubtitlePicker = false
     @State private var showAudioPicker = false
+    @State private var showSubtitleSync = false
     @State private var isFullscreen = false
     /// Ziua aleasă în secțiunea Program (0 = azi).
     @State private var selectedDayOffset = 0
@@ -979,6 +1011,9 @@ struct PlayerView: View {
                  ? "Alege pista audio."
                  : "Nu există piste audio alternative pentru acest canal.")
         }
+        .sheet(isPresented: $showSubtitleSync) {
+            SubtitleSyncSheet(playback: playback)
+        }
     }
 
     private var overlayProgrammeText: String {
@@ -1055,6 +1090,14 @@ struct PlayerView: View {
                     showAudioPicker = true
                 }
             }
+            if playback.hasExternalSubtitle {
+                actionDivider
+                actionButton(icon: "timer", label: "Sincronizare",
+                             tint: Theme.silver,
+                             accessibilityLabel: "Sincronizare traducere") {
+                    showSubtitleSync = true
+                }
+            }
         }
         .padding(.vertical, 6)
         .background(
@@ -1072,6 +1115,7 @@ struct PlayerView: View {
     }
 
     private func actionButton(icon: String, label: String, tint: Color,
+                              accessibilityLabel: String? = nil,
                               action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 4) {
@@ -1087,7 +1131,7 @@ struct PlayerView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(label)
+        .accessibilityLabel(accessibilityLabel ?? label)
     }
 
     // MARK: - Video + controale suprapuse
@@ -1532,6 +1576,86 @@ struct PlayerView: View {
     }
 }
 
+/// Reglaj de sincronizare a traducerii: pași de 0,5s, etichete clare
+/// „mai devreme / mai târziu”, memorat per titlu. Foaia rămâne deschisă
+/// la fiecare apăsare, ca reglajul să ajungă ușor la +2,5s.
+struct SubtitleSyncSheet: View {
+    @ObservedObject var playback: PlaybackController
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ScrollView {
+        VStack(spacing: 16) {
+            Text("Sincronizare traducere")
+                .font(.title3.bold())
+                .foregroundStyle(Theme.textPrimary)
+            Text("Dacă traducerea vine după dialog, apasă „mai devreme” "
+                 + "până se potrivește. Reglajul se memorează pentru "
+                 + "filmul acesta.")
+                .font(.subheadline)
+                .foregroundStyle(Theme.silver)
+                .multilineTextAlignment(.center)
+            Text("Traducerea acum: \(playback.subtitleOffsetLabel)")
+                .font(.headline)
+                .foregroundStyle(Theme.textPrimary)
+            // Replica de acum, ca reglajul să se vadă și când foaia
+            // acoperă subtitrarea de pe video (mai ales în fullscreen).
+            VStack(spacing: 4) {
+                Text("Replica de acum")
+                    .font(.caption)
+                    .foregroundStyle(Theme.silver)
+                Text(playback.currentSubtitleText ?? "—")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(Theme.textPrimary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+            .padding(.horizontal, 12)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Theme.surfaceMuted))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(Theme.silverBorder, lineWidth: 1))
+            Button {
+                playback.adjustSubtitleOffset(by: SubtitleSync.stepSeconds)
+            } label: {
+                Text("◀ Traducere mai devreme (+0,5s)")
+                    .font(.body.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 14)
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(playback.subtitleOffsetSeconds
+                      >= SubtitleSync.maximumSeconds)
+            Button {
+                playback.adjustSubtitleOffset(by: -SubtitleSync.stepSeconds)
+            } label: {
+                Text("Traducere mai târziu (−0,5s) ▶")
+                    .font(.body.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 14)
+            }
+            .buttonStyle(.bordered)
+            .disabled(playback.subtitleOffsetSeconds
+                      <= SubtitleSync.minimumSeconds)
+            Button("Resetare la 0") {
+                playback.resetSubtitleOffset()
+            }
+            .buttonStyle(.bordered)
+            .disabled(playback.subtitleOffsetSeconds == 0)
+            Button("Închide") { dismiss() }
+                .buttonStyle(.borderless)
+        }
+        .padding(24)
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+}
+
 /// Playerul pe tot ecranul (landscape): același AVPlayer, deci redarea
 /// continuă fără întrerupere. Dublu-tap sau butonul de ieșire revine la
 /// pagina canalului. Controalele minime dispar singure după ~4 secunde;
@@ -1546,6 +1670,7 @@ struct FullscreenPlayerView: View {
     @State private var showControls = true
     @State private var hideTask: Task<Void, Never>?
     @State private var showSubtitlePicker = false
+    @State private var showSubtitleSync = false
 
     var body: some View {
         ZStack {
@@ -1599,6 +1724,9 @@ struct FullscreenPlayerView: View {
                  ? "Alege pista de subtitrare."
                  : "Fără subtitrări disponibile pentru acest canal.")
         }
+        .sheet(isPresented: $showSubtitleSync) {
+            SubtitleSyncSheet(playback: playback)
+        }
     }
 
     private var controls: some View {
@@ -1634,6 +1762,11 @@ struct FullscreenPlayerView: View {
                     Task {
                         await playback.refreshTracks()
                         showSubtitlePicker = true
+                    }
+                }
+                if playback.hasExternalSubtitle {
+                    controlButton("timer", label: "Sincronizare traducere") {
+                        showSubtitleSync = true
                     }
                 }
                 if playback.isPictureInPicturePossible {
