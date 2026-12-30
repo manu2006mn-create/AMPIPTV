@@ -171,4 +171,16 @@ final class M3uParserTests: XCTestCase {
         XCTAssertEqual(channels.map(\.isVirtualChannel),
                        [true, true, false, false])
     }
+
+    func testVirtualStartOffsetIncludesSkippedIntro() {
+        // Simsala Grimm: episodul următor începe la 0:46.
+        XCTAssertEqual(VirtualChannelLogic.startOffsetSeconds(
+            fromJSON: Data(#"{"sarireIntroSecunde":46,"acum":{"offsetSecunde":46}}"#.utf8)), 46)
+        XCTAssertEqual(VirtualChannelLogic.startOffsetSeconds(
+            fromJSON: Data(#"{"acum":{"offsetSecunde":392}}"#.utf8)), 392)
+        XCTAssertNil(VirtualChannelLogic.startOffsetSeconds(
+            fromJSON: Data("{}".utf8)))
+        XCTAssertNil(VirtualChannelLogic.startOffsetSeconds(
+            fromJSON: Data("nu e json".utf8)))
+    }
 }

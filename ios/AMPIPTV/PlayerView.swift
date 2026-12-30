@@ -179,6 +179,9 @@ final class PlaybackController: NSObject, ObservableObject {
             installSubtitleTimeObserver(on: avPlayer)
         }
         observeItem(item, generation: generation)
+        if newChannel.isVirtualChannel {
+            fetchVirtualStartOffset(for: newChannel, generation: generation)
+        }
         attachLayers()
         resume()
         scheduleLoadingTimeout(generation: generation)
@@ -796,6 +799,38 @@ final class PlaybackController: NSObject, ObservableObject {
                   generation == self.playGeneration,
                   self.isLoadingStream else { return }
             self.handleStreamFailure(generation: generation)
+        }
+    }
+
+    /// Canal virtual 24/7 la pornire/reîncărcare: cerem serverului
+    /// secunda curentă din episod (intro sărit inclus, ex. Simsala
+    /// Grimm începe episodul următor la 0:46) și facem seek acolo.
+    /// Fragmentul #t din redirect nu e respectat de AVPlayer.
+    private func fetchVirtualStartOffset(for channel: Channel,
+                                         generation: Int) {
+        let separator = channel.url.contains("?") ? "&" : "?"
+        guard let url = URL(string: channel.url + separator
+                + "format=json") else { return }
+        Task { @MainActor [weak self] in
+            var request = URLRequest(url: url)
+            request.timeoutInterval = 5
+            guard let (data, _) = try? await URLSession.shared
+                    .data(for: request),
+                  let offset = VirtualChannelLogic
+                    .startOffsetSeconds(fromJSON: data),
+                  offset > 0,
+                  let self, generation == self.playGeneration,
+                  self.channel?.favoriteKey == channel.favoriteKey
+            else { return }
+            if self.player?.currentItem?.status == .readyToPlay {
+                // Item deja gata: seek doar dacă suntem mult în urmă
+                // (altfel am deranja redarea deja ajunsă la offset).
+                if self.currentTimeSeconds < offset - 2 {
+                    self.performSeek(to: offset)
+                }
+            } else {
+                self.pendingSeekTarget = offset
+            }
         }
     }
 

@@ -273,6 +273,20 @@ enum VirtualChannelLogic {
             options: [.regularExpression, .caseInsensitive]) != nil
     }
 
+    /// Secunda de pornire în fișier din răspunsul JSON al canalului
+    /// virtual (intro sărit + offsetul curent din program), sau nil
+    /// dacă răspunsul nu e valid. Aplicația face seek aici, pentru
+    /// că fragmentul #t din redirect nu e respectat de AVPlayer.
+    static func startOffsetSeconds(fromJSON data: Data) -> Double? {
+        guard let object = try? JSONSerialization.jsonObject(with: data)
+                as? [String: Any],
+              let now = object["acum"] as? [String: Any],
+              let offset = (now["offsetSecunde"] as? NSNumber)?.doubleValue,
+              offset.isFinite, offset >= 0, offset <= 86_400
+        else { return nil }
+        return offset
+    }
+
     /// Decizia la finalul redării. Episodul normal reîncarcă URL-ul
     /// canalului și serverul dă episodul următor; filmele și canalele
     /// obișnuite se opresc ca înainte. Finalurile suspect de rapide
