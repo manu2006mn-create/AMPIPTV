@@ -1,18 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Câmpuri de text/căutare. -->
+<!-- Câmpuri pastilă de căutare / e-mail. -->
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:state_focused="true">
         <shape android:shape="rectangle">
-            <corners android:radius="12dp" />
-            <solid android:color="#132A4A" />
-            <stroke android:width="3dp" android:color="#4FA3FF" />
+            <corners android:radius="28dp" />
+            <solid android:color="#101E31" />
+            <stroke android:width="3dp" android:color="#5AB0FF" />
         </shape>
     </item>
     <item>
         <shape android:shape="rectangle">
-            <corners android:radius="12dp" />
-            <solid android:color="#10233F" />
-            <stroke android:width="1dp" android:color="#274B7A" />
+            <corners android:radius="28dp" />
+            <solid android:color="#0D1A2C" />
+            <stroke android:width="1dp" android:color="#2A4668" />
         </shape>
     </item>
 </selector>

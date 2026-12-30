@@ -10,7 +10,10 @@ data class Channel(
     val tvgId: String?,
     val section: Section,
     val userAgent: String? = null,
-    val referer: String? = null
+    val referer: String? = null,
+    /** Subtitrare externă (WebVTT) din atributul `subtitles="..."` sau
+     *  din `#EXTVLCOPT:sub-file=...`, pentru filmele din catalog. */
+    val subtitleUrl: String? = null
 ) {
     /** Cheie stabilă pentru favorite, fără a depinde doar de tvg-id. */
     val favoriteKey: String get() = (name.lowercase() + "|" + url).hashCode().toString()
@@ -18,9 +21,11 @@ data class Channel(
 
 /**
  * Parser M3U robust, fără dependențe Android (testabil unitar).
- * - atribute #EXTINF: tvg-id, tvg-name, tvg-logo, group-title (cu sau fără ghilimele)
+ * - atribute #EXTINF: tvg-id, tvg-name, tvg-logo, group-title, subtitles
+ *   (cu sau fără ghilimele)
  * - numele canalului: după prima virgulă aflată în afara ghilimelelor
- * - #EXTGRP ca grup implicit, #EXTVLCOPT pentru User-Agent/Referer
+ * - #EXTGRP ca grup implicit, #EXTVLCOPT pentru User-Agent/Referer și
+ *   sub-file (subtitrare externă)
  * - ordinea din playlist este păstrată
  */
 object M3uParser {
@@ -35,6 +40,7 @@ object M3uParser {
         var pendingGroup: String? = null
         var pendingUserAgent: String? = null
         var pendingReferer: String? = null
+        var pendingSubtitleUrl: String? = null
         var hasPending = false
 
         for (rawLine in content.lineSequence()) {
@@ -53,6 +59,7 @@ object M3uParser {
                     pendingGroup = null
                     pendingUserAgent = null
                     pendingReferer = null
+                    pendingSubtitleUrl = null
                     hasPending = true
                 }
                 line.startsWith("#EXTGRP:", ignoreCase = true) -> {
@@ -65,6 +72,7 @@ object M3uParser {
                     when (key) {
                         "http-user-agent" -> pendingUserAgent = value
                         "http-referrer", "http-referer" -> pendingReferer = value
+                        "sub-file" -> pendingSubtitleUrl = value
                     }
                 }
                 line.startsWith("#") -> Unit // alte directive: ignorate
@@ -76,7 +84,7 @@ object M3uParser {
                             name = url.substringAfterLast('/').substringBefore('?')
                                 .ifBlank { "Canal" },
                             url = url, attrs = emptyMap(), group = null,
-                            userAgent = null, referer = null
+                            userAgent = null, referer = null, subtitleUrl = null
                         )
                     } else {
                         val name = pendingName?.ifBlank { null }
@@ -85,7 +93,8 @@ object M3uParser {
                         channels += makeChannel(
                             name = name, url = url, attrs = pendingAttrs,
                             group = pendingGroup,
-                            userAgent = pendingUserAgent, referer = pendingReferer
+                            userAgent = pendingUserAgent, referer = pendingReferer,
+                            subtitleUrl = pendingSubtitleUrl
                         )
                     }
                     hasPending = false
@@ -94,6 +103,7 @@ object M3uParser {
                     pendingGroup = null
                     pendingUserAgent = null
                     pendingReferer = null
+                    pendingSubtitleUrl = null
                 }
             }
         }
@@ -106,7 +116,8 @@ object M3uParser {
         attrs: Map<String, String>,
         group: String?,
         userAgent: String?,
-        referer: String?
+        referer: String?,
+        subtitleUrl: String?
     ): Channel {
         val finalGroup = attrs["group-title"]?.ifBlank { null }
             ?: group?.ifBlank { null }
@@ -119,7 +130,16 @@ object M3uParser {
             tvgId = attrs["tvg-id"]?.ifBlank { null },
             section = classify(name, finalGroup, url),
             userAgent = userAgent,
-            referer = referer
+            referer = referer,
+            // Atributul din #EXTINF are prioritate; #EXTVLCOPT:sub-file
+            // e rezerva. Doar adrese http(s), ca playerul să nu primească
+            // căi locale sau valori goale din playlisturi străine.
+            subtitleUrl = listOf(attrs["subtitles"], attrs["subtitle"], subtitleUrl)
+                .firstOrNull { candidate ->
+                    val value = candidate?.trim().orEmpty()
+                    value.startsWith("http://", true) ||
+                        value.startsWith("https://", true)
+                }?.trim()
         )
     }
 

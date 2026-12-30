@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Pastile/chip-uri închise: acțiuni antet, grup, insignă HD, zile. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <corners android:radius="28dp" />
+    <solid android:color="#14243C" />
+    <stroke android:width="1dp" android:color="#2A4668" />
+</shape>

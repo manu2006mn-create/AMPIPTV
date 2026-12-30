@@ -91,6 +91,33 @@ class M3uParserTest {
     }
 
     @Test
+    fun `subtitrare externa din atribut si din sub-file`() {
+        val content = """
+            #EXTM3U
+            #EXTINF:-1 tvg-logo="https://exemplu.ro/herbie.jpg" group-title="Filme" subtitles="https://exemplu.ro/r2-subtitle?key=herbie&token=abc",Herbie Fully Loaded (2005)
+            #EXTVLCOPT:sub-file=https://exemplu.ro/r2-subtitle?key=herbie&token=abc
+            https://exemplu.ro/herbie.mp4
+            #EXTINF:-1 group-title="Filme",Film doar cu sub-file
+            #EXTVLCOPT:sub-file=https://exemplu.ro/film.ro.vtt
+            https://exemplu.ro/film.mp4
+            #EXTINF:-1 group-title="Filme" subtitles="cale/locala.srt",Film fara subtitrare valida
+            https://exemplu.ro/alt.mp4
+            #EXTINF:-1 group-title="România",Canal Live
+            https://exemplu.ro/live.m3u8
+        """.trimIndent()
+        val channels = M3uParser.parse(content)
+        assertEquals(4, channels.size)
+        assertEquals(
+            "https://exemplu.ro/r2-subtitle?key=herbie&token=abc",
+            channels[0].subtitleUrl
+        )
+        assertEquals(Section.MOVIES, channels[0].section)
+        assertEquals("https://exemplu.ro/film.ro.vtt", channels[1].subtitleUrl)
+        assertNull(channels[2].subtitleUrl)
+        assertNull(channels[3].subtitleUrl)
+    }
+
+    @Test
     fun `lista goala sau invalida`() {
         assertEquals(0, M3uParser.parse("").size)
         assertEquals(0, M3uParser.parse("#EXTM3U\n#EXTINF:-1,Fara URL\n").size)

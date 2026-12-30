@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Folder outline albastru-argintiu pentru grupuri. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp"
+    android:viewportWidth="48" android:viewportHeight="48">
+    <path
+        android:fillColor="#101E31"
+        android:strokeColor="#5AB0FF"
+        android:strokeWidth="2.5"
+        android:pathData="M6,12 C6,9.8 7.8,8 10,8 L18,8 L22,13 L38,13 C40.2,13 42,14.8 42,17 L42,36 C42,38.2 40.2,40 38,40 L10,40 C7.8,40 6,38.2 6,36 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#C9D6E8"
+        android:strokeWidth="2"
+        android:pathData="M6,19 L42,19" />
+</vector>
