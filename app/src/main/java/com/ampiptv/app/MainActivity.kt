@@ -3060,8 +3060,14 @@ class MainActivity : AppCompatActivity() {
                     // nu tot episodul care tocmai se termină.
                     val la = if (virtualAdvance) {
                         "&la=" + java.net.URLEncoder.encode(
-                            java.time.Instant.now().plusSeconds(2)
-                                .toString(), "UTF-8")
+                            java.text.SimpleDateFormat(
+                                "yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US
+                            ).apply {
+                                timeZone =
+                                    java.util.TimeZone.getTimeZone("UTC")
+                            }.format(java.util.Date(
+                                System.currentTimeMillis() + 2000L)),
+                            "UTF-8")
                     } else ""
                     val json = java.net.URL(
                         channel.url + separator + "format=json" + la
