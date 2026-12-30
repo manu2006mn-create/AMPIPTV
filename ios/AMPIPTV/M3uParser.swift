@@ -287,6 +287,26 @@ enum VirtualChannelLogic {
         return offset
     }
 
+    /// Secunda din fișier la care se trece la episodul următor
+    /// (înainte de genericul de final sărit), din JSON-ul canalului.
+    static func playbackEndSeconds(fromJSON data: Data) -> Double? {
+        guard let object = try? JSONSerialization.jsonObject(with: data)
+                as? [String: Any],
+              let now = object["acum"] as? [String: Any],
+              let end = (now["sfarsitRedareSecunde"] as? NSNumber)?
+                .doubleValue,
+              end.isFinite, end > 0, end <= 86_400
+        else { return nil }
+        return end
+    }
+
+    /// A ajuns redarea la finalul efectiv al episodului virtual?
+    static func shouldAdvance(positionSeconds: Double,
+                              endSeconds: Double?) -> Bool {
+        guard let endSeconds, endSeconds > 0 else { return false }
+        return positionSeconds >= endSeconds - 1
+    }
+
     /// Decizia la finalul redării. Episodul normal reîncarcă URL-ul
     /// canalului și serverul dă episodul următor; filmele și canalele
     /// obișnuite se opresc ca înainte. Finalurile suspect de rapide

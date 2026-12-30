@@ -84,6 +84,10 @@ final class PlaybackController: NSObject, ObservableObject {
     private var automaticRetryCount = 0
     /// Finaluri suspect de rapide consecutive la canalul virtual curent.
     private var virtualQuickEndCount = 0
+    /// Secunda din episodul virtual la care trecem la următorul,
+    /// înainte de genericul de final; nil = fără sărit final.
+    private var virtualPlaybackEndSeconds: Double?
+    private var virtualAdvanceInFlight = false
     private var pendingSeekTarget: Double?
     private var seekInFlightTarget: Double?
     private var loadingTimeoutTask: Task<Void, Never>?
@@ -108,7 +112,8 @@ final class PlaybackController: NSObject, ObservableObject {
     /// (pentru istoricul „Cele mai vizionate”); reluarea aceluiași canal
     /// din mini-player întoarce false.
     @discardableResult
-    func play(_ newChannel: Channel, forceRestart: Bool = false) -> Bool {
+    func play(_ newChannel: Channel, forceRestart: Bool = false,
+              virtualAdvance: Bool = false) -> Bool {
         configureAudioSession(activate: true)
         // Același film deja pregătit: reluăm. Dacă item-ul vechi e
         // picat/nepregătit/blocat, NU reluăm orb — recreăm item-ul,
@@ -179,8 +184,12 @@ final class PlaybackController: NSObject, ObservableObject {
             installSubtitleTimeObserver(on: avPlayer)
         }
         observeItem(item, generation: generation)
+        virtualPlaybackEndSeconds = nil
+        virtualAdvanceInFlight = false
         if newChannel.isVirtualChannel {
-            fetchVirtualStartOffset(for: newChannel, generation: generation)
+            fetchVirtualStartOffset(for: newChannel,
+                                    generation: generation,
+                                    advance: virtualAdvance)
         }
         attachLayers()
         resume()
@@ -622,6 +631,17 @@ final class PlaybackController: NSObject, ObservableObject {
         if time.isFinite, abs(time - currentTimeSeconds) >= 0.5 {
             currentTimeSeconds = time
         }
+        // Finalul efectiv al episodului virtual (genericul de final
+        // sărit): trecem automat la episodul următor.
+        if time.isFinite, wantsPlay, !virtualAdvanceInFlight,
+           channel?.isVirtualChannel == true,
+           VirtualChannelLogic.shouldAdvance(
+               positionSeconds: time,
+               endSeconds: virtualPlaybackEndSeconds) {
+            virtualAdvanceInFlight = true
+            virtualPlaybackEndSeconds = nil
+            handlePlaybackEnded()
+        }
     }
 
     // MARK: - Picture in Picture
@@ -807,20 +827,33 @@ final class PlaybackController: NSObject, ObservableObject {
     /// Grimm începe episodul următor la 0:46) și facem seek acolo.
     /// Fragmentul #t din redirect nu e respectat de AVPlayer.
     private func fetchVirtualStartOffset(for channel: Channel,
-                                         generation: Int) {
+                                         generation: Int,
+                                         advance: Bool = false) {
         let separator = channel.url.contains("?") ? "&" : "?"
+        // La trecerea automată cerem programul de peste 2 secunde,
+        // ca serverul să dea episodul următor, nu tot episodul care
+        // tocmai se termină.
+        let la = advance
+            ? "&la=" + ISO8601DateFormatter().string(
+                from: Date().addingTimeInterval(2))
+                .addingPercentEncoding(
+                    withAllowedCharacters: .alphanumerics) ?? ""
+            : ""
         guard let url = URL(string: channel.url + separator
-                + "format=json") else { return }
+                + "format=json" + la) else { return }
         Task { @MainActor [weak self] in
             var request = URLRequest(url: url)
             request.timeoutInterval = 5
             guard let (data, _) = try? await URLSession.shared
                     .data(for: request),
-                  let offset = VirtualChannelLogic
-                    .startOffsetSeconds(fromJSON: data),
-                  offset > 0,
                   let self, generation == self.playGeneration,
                   self.channel?.favoriteKey == channel.favoriteKey
+            else { return }
+            self.virtualPlaybackEndSeconds = VirtualChannelLogic
+                .playbackEndSeconds(fromJSON: data)
+            guard let offset = VirtualChannelLogic
+                    .startOffsetSeconds(fromJSON: data),
+                  offset > 0
             else { return }
             if self.player?.currentItem?.status == .readyToPlay {
                 // Item deja gata: seek doar dacă suntem mult în urmă
@@ -854,7 +887,7 @@ final class PlaybackController: NSObject, ObservableObject {
             updateNowPlaying()
         case .reloadNextEpisode:
             automaticRetryCount = 0
-            _ = play(channel, forceRestart: true)
+            _ = play(channel, forceRestart: true, virtualAdvance: true)
         case .showError:
             // Reîncărcările au eșuat repetat: eroare clară cu
             // Reîncearcă, fără buclă infinită.

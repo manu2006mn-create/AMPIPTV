@@ -183,4 +183,17 @@ final class M3uParserTests: XCTestCase {
         XCTAssertNil(VirtualChannelLogic.startOffsetSeconds(
             fromJSON: Data("nu e json".utf8)))
     }
+
+    func testVirtualPlaybackEndSkipsOutro() {
+        XCTAssertEqual(VirtualChannelLogic.playbackEndSeconds(
+            fromJSON: Data(#"{"acum":{"offsetSecunde":60,"sfarsitRedareSecunde":1500}}"#.utf8)), 1500)
+        XCTAssertNil(VirtualChannelLogic.playbackEndSeconds(
+            fromJSON: Data("{}".utf8)))
+        XCTAssertTrue(VirtualChannelLogic.shouldAdvance(
+            positionSeconds: 1499, endSeconds: 1500))
+        XCTAssertFalse(VirtualChannelLogic.shouldAdvance(
+            positionSeconds: 1400, endSeconds: 1500))
+        XCTAssertFalse(VirtualChannelLogic.shouldAdvance(
+            positionSeconds: 2000, endSeconds: nil))
+    }
 }
