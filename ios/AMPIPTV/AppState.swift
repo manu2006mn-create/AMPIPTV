@@ -11,8 +11,10 @@ struct ChannelGroup: Identifiable, Hashable {
 /// Starea aplicației și fluxul de activare, ca în aplicația Android:
 /// e-mail -> cerere în panoul administratorului -> aprobare + listă din
 /// panou -> aplicația primește lista automat și intră în canale.
-/// Fluxul acesta rămâne principal și neschimbat; playlistul personalizat
-/// (butonul +) e doar o opțiune secundară, după aprobare.
+/// Fluxul acesta rămâne principal și neschimbat: activarea e doar prin
+/// e-mail. Un playlist personalizat deja salvat pe dispozitiv (din
+/// versiuni vechi) poate fi încă afișat/comutat, dar nu se mai adaugă
+/// playlisturi noi din interfață.
 @MainActor
 final class AppState: ObservableObject {
 
@@ -35,11 +37,10 @@ final class AppState: ObservableObject {
     /// Numele listei afișate în selectorul de pe Acasă.
     @Published var playlistName = "Lista din panou"
     @Published var isCustomPlaylist = false
-    @Published var isAddingPlaylist = false
     /// Ghidul TV (EPG XMLTV) încărcat; nil până sosește / fără date.
     @Published var epg: EpgIndex?
     @Published var epgStatus = "Ghidul TV se încarcă…"
-    /// Versiune nouă disponibilă (anunț + îndrumare AltStore).
+    /// Versiune nouă disponibilă (anunț + îndrumare iloader).
     @Published var updateAvailable: UpdateChecker.RemoteVersion?
     /// Conținutul playlistului afișat acum (pentru sursa EPG url-tvg).
     private var currentPlaylistContent: String?
@@ -244,48 +245,7 @@ final class AppState: ObservableObject {
         }
     }
 
-    // MARK: - Playlist personalizat (secundar, după aprobare)
-
-    /// Adaugă un playlist M3U după URL. Doar după aprobare (ecranul e
-    /// accesibil numai în faza .ready); lista din panou rămâne salvată
-    /// separat și se poate reveni la ea oricând din selector.
-    /// Întoarce un mesaj de eroare sau nil la succes.
-    func addCustomPlaylist(urlString: String) async -> String? {
-        let cleaned = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: cleaned),
-              let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https",
-              url.host != nil else {
-            return "Scrie un URL M3U valid, care începe cu http:// sau https://."
-        }
-        isAddingPlaylist = true
-        defer { isAddingPlaylist = false }
-        do {
-            var request = URLRequest(url: url)
-            request.timeoutInterval = 30
-            let (data, response) = try await URLSession.shared.data(for: request)
-            if let http = response as? HTTPURLResponse, http.statusCode != 200 {
-                return "Serverul playlistului a răspuns cu HTTP \(http.statusCode). Verifică URL-ul."
-            }
-            let content = String(data: data, encoding: .utf8)
-                ?? String(data: data, encoding: .isoLatin1) ?? ""
-            let parsed = M3uParser.parse(content)
-            guard !parsed.isEmpty else {
-                return "Nu am găsit canale în acest playlist. Verifică URL-ul M3U."
-            }
-            let name = url.host.map { "Playlist \($0)" } ?? "Playlist personalizat"
-            store.saveCustomPlaylist(content, name: name)
-            playback.stop()
-            currentPlaylistContent = content
-            channels = parsed
-            playlistName = name
-            isCustomPlaylist = true
-            loadEpgInBackground()
-            return nil
-        } catch {
-            return "Nu pot descărca playlistul. Verifică URL-ul și internetul."
-        }
-    }
+    // MARK: - Playlist personalizat deja salvat (doar comutare/întoarcere)
 
     /// Revine la lista primită din panoul administratorului.
     func usePanelPlaylist() {
@@ -463,7 +423,7 @@ final class AppState: ObservableObject {
         epg?.nowProgramme(for: channel)
     }
 
-    // MARK: - Actualizare (verificare + îndrumare AltStore)
+    // MARK: - Actualizare (verificare + îndrumare iloader)
 
     var installedVersionName: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
@@ -476,7 +436,7 @@ final class AppState: ObservableObject {
     /**
      * Verifică versiunea de pe GitHub. La pornire e tăcut (anunț doar
      * dacă e ceva nou și nu a fost amânat recent); manual, din Setări,
-     * spune și dacă ești la zi. Instalarea se face prin AltStore.
+     * spune și dacă ești la zi. Instalarea se face prin iloader.
      */
     func checkForUpdate(manual: Bool) {
         if !manual, let snoozed = store.updateSnoozedAt,

@@ -2,17 +2,29 @@ import SwiftUI
 
 // MARK: - Acasă
 
+/// Acasă ca în poze: bară sus (logo + pastilă), pastilă lată cu lista,
+/// ilustrație mare TV cu play în gradient albastru-argintiu, titlu,
+/// subtitlu, buton mare „Începe vizionarea”, spațiu generos; dedesubt,
+/// la scroll, Cele mai vizionate/Recomandate + Grupuri (funcții păstrate).
 struct HomeView: View {
     @EnvironmentObject var app: AppState
-    @Binding var showAddPlaylist: Bool
     let openRoute: (Route) -> Void
+    let goToCatalog: () -> Void
+    let openAccount: () -> Void
 
     var body: some View {
         ZStack {
             AppBackground()
             ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    header
+                VStack(alignment: .leading, spacing: 28) {
+                    TopBar(isRefreshing: app.isRefreshing,
+                           onRefresh: {
+                               Task { await app.refreshFromServer() }
+                           },
+                           onSettings: { openRoute(.settings) },
+                           onAccount: openAccount)
+                    playlistSelector
+                    hero
                     mostWatchedSection
                     groupsSection
                     BottomBarSpacer()
@@ -25,93 +37,70 @@ struct HomeView: View {
         .navigationBarHidden(true)
     }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
-                AmpLogo(markSize: 36, wordmarkSize: 19)
-                Spacer()
-                headerIconButton("gearshape.fill", label: "Setări") {
-                    openRoute(.settings)
-                }
-                headerIconButton("person.crop.circle.fill", label: "Cont") {
-                    openRoute(.settings)
-                }
-            }
-            playlistSelector
-        }
-    }
-
-    private func headerIconButton(_ systemImage: String, label: String,
-                                  action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.title3)
-                .foregroundStyle(Theme.silver)
-                .frame(width: 42, height: 42)
-                .background(Circle().fill(Theme.surfaceMuted))
-                .overlay(Circle().stroke(Theme.silverBorder, lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
-    }
-
-    /// Selector playlist: lista din panou (principală, cu e-mailul contului)
-    /// sau playlistul personalizat adăugat cu butonul +.
+    /// Pastilă lată „Lista: Lista din panou”, fără URL brut. Meniul are
+    /// doar comutarea panou / playlist personalizat deja salvat și
+    /// revenirea la panou; fără „Adaugă playlist”.
     private var playlistSelector: some View {
         Menu {
             Button {
                 app.usePanelPlaylist()
             } label: {
-                Label("Lista din panou", systemImage: app.isCustomPlaylist
-                      ? "list.bullet.rectangle" : "checkmark.circle.fill")
+                Label("Lista din panou",
+                      systemImage: app.isCustomPlaylist
+                          ? "list.bullet.rectangle" : "checkmark.circle.fill")
             }
             if app.hasCustomPlaylist {
                 Button {
                     app.useCustomPlaylist()
                 } label: {
-                    Label(app.store.customPlaylistName ?? "Playlist personalizat",
+                    Label("Playlist personalizat",
                           systemImage: app.isCustomPlaylist
                               ? "checkmark.circle.fill" : "list.bullet.rectangle")
                 }
-            }
-            Divider()
-            Button {
-                showAddPlaylist = true
-            } label: {
-                Label("Adaugă playlist…", systemImage: "plus.circle")
             }
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: "list.bullet.rectangle.fill")
                     .foregroundStyle(Theme.accent)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(app.playlistName)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Theme.textPrimary)
-                        .lineLimit(1)
-                    if let email = app.ownerEmail {
-                        Text(email)
-                            .font(.caption)
-                            .foregroundStyle(Theme.silverDim)
-                            .lineLimit(1)
-                    }
-                }
+                Text(app.isCustomPlaylist
+                     ? "Lista: Playlist personalizat"
+                     : "Lista: Lista din panou")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.textPrimary)
+                    .lineLimit(1)
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(Theme.silverDim)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Theme.surfaceMuted))
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(Theme.silverBorder, lineWidth: 1))
-            .contentShape(Rectangle())
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
+            .background(Capsule().fill(Theme.surfaceMuted))
+            .overlay(Capsule().stroke(Theme.silverBorder, lineWidth: 1))
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+    }
+
+    private var hero: some View {
+        VStack(spacing: 20) {
+            HeroTVIllustration()
+                .padding(.top, 12)
+            Text("Toate canalele tale preferate într-o singură aplicație")
+                .font(.title2.bold())
+                .foregroundStyle(Theme.textPrimary)
+                .multilineTextAlignment(.center)
+            Text("Răsfoiește canalele preferate și descoperă conținut nou.")
+                .font(.subheadline)
+                .foregroundStyle(Theme.silver)
+                .multilineTextAlignment(.center)
+            Button("Începe vizionarea") { goToCatalog() }
+                .buttonStyle(PrimaryButtonStyle())
+                .padding(.top, 4)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 8)
+        .padding(.bottom, 24)
     }
 
     private var mostWatchedSection: some View {
@@ -159,10 +148,10 @@ struct HomeView: View {
                                 .frame(width: 150, height: 168, alignment: .topLeading)
                                 .background(
                                     RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                        .fill(Theme.surface))
+                                        .fill(Theme.surfaceMuted))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                        .stroke(Theme.silverBorder.opacity(0.6), lineWidth: 1))
+                                        .stroke(Theme.silverBorder, lineWidth: 1))
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -181,7 +170,7 @@ struct HomeView: View {
 
     private var groupsSection: some View {
         let groups = app.groups()
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: 8) {
             Text("Grupuri de canale")
                 .font(.title3.bold())
                 .foregroundStyle(Theme.textPrimary)
@@ -190,7 +179,7 @@ struct HomeView: View {
                     .font(.subheadline)
                     .foregroundStyle(Theme.silver)
             } else {
-                LazyVStack(spacing: 10) {
+                LazyVStack(spacing: 0) {
                     ForEach(groups) { group in
                         GroupRow(group: group) {
                             openRoute(.group(name: group.name, section: nil))
@@ -199,6 +188,81 @@ struct HomeView: View {
                 }
             }
         }
+    }
+}
+
+/// Ilustrație mare TV cu play, desenată cu SwiftUI shapes + logo AMPIPTV,
+/// în gradient albastru-argintiu (ca poza, fără roz).
+struct HeroTVIllustration: View {
+    var body: some View {
+        ZStack {
+            // Halouri decorative albastru-argintiu.
+            Circle()
+                .fill(Theme.accent.opacity(0.16))
+                .frame(width: 230, height: 230)
+                .offset(x: -70, y: -30)
+            Circle()
+                .fill(Theme.silver.opacity(0.10))
+                .frame(width: 180, height: 180)
+                .offset(x: 90, y: 50)
+
+            VStack(spacing: 0) {
+                // Antene.
+                HStack(spacing: 46) {
+                    Capsule()
+                        .fill(Theme.silverDim)
+                        .frame(width: 4, height: 44)
+                        .rotationEffect(.degrees(-24))
+                    Capsule()
+                        .fill(Theme.silverDim)
+                        .frame(width: 4, height: 44)
+                        .rotationEffect(.degrees(24))
+                }
+                .offset(y: 10)
+
+                // Ecranul TV.
+                ZStack {
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .fill(LinearGradient(
+                            colors: [Theme.surface, Theme.surfaceDeep],
+                            startPoint: .topLeading, endPoint: .bottomTrailing))
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .stroke(Theme.accentGradient, lineWidth: 3)
+                    // Buton play central.
+                    ZStack {
+                        Circle()
+                            .fill(Theme.accentGradient)
+                            .frame(width: 76, height: 76)
+                            .shadow(color: Theme.accent.opacity(0.5),
+                                    radius: 14, y: 4)
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 32, weight: .bold))
+                            .foregroundStyle(Theme.onAccent)
+                            .offset(x: 3)
+                    }
+                    // Logo AMPIPTV în colțul ecranului.
+                    VStack {
+                        HStack {
+                            AmpLogo(markSize: 20, wordmarkSize: 13)
+                            Spacer()
+                        }
+                        Spacer()
+                    }
+                    .padding(14)
+                }
+                .frame(width: 270, height: 176)
+
+                // Piciorul TV-ului.
+                Capsule()
+                    .fill(Theme.silverDim)
+                    .frame(width: 10, height: 22)
+                Capsule()
+                    .fill(Theme.silver.opacity(0.7))
+                    .frame(width: 110, height: 8)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityHidden(true)
     }
 }
 
@@ -211,10 +275,38 @@ struct MostWatchedView: View {
         ZStack {
             AppBackground()
             ScrollView {
-                LazyVStack(spacing: 10) {
-                    ForEach(app.mostWatched(limit: 100)) { channel in
-                        ChannelRow(channel: channel) {
-                            openRoute(.player(channel))
+                VStack(alignment: .leading, spacing: 8) {
+                    BackHeader(
+                        title: app.hasWatchHistory
+                            ? "Cele mai vizionate" : "Recomandate") {
+                        HeaderPill {
+                            Button {
+                                Task { await app.refreshFromServer() }
+                            } label: {
+                                if app.isRefreshing {
+                                    ProgressView()
+                                        .tint(Theme.silver)
+                                        .frame(width: 20, height: 20)
+                                } else {
+                                    Image(systemName: "arrow.clockwise")
+                                        .font(.system(size: 17, weight: .semibold))
+                                }
+                            }
+                            .accessibilityLabel("Reîmprospătează lista")
+                            Button {
+                                openRoute(.settings)
+                            } label: {
+                                Image(systemName: "gearshape.fill")
+                                    .font(.system(size: 17, weight: .semibold))
+                            }
+                            .accessibilityLabel("Setări")
+                        }
+                    }
+                    LazyVStack(spacing: 0) {
+                        ForEach(app.mostWatched(limit: 100)) { channel in
+                            ChannelRow(channel: channel) {
+                                openRoute(.player(channel))
+                            }
                         }
                     }
                     BottomBarSpacer()
@@ -223,19 +315,19 @@ struct MostWatchedView: View {
                 .padding(.top, 12)
             }
         }
-        .navigationTitle(app.hasWatchHistory ? "Cele mai vizionate" : "Recomandate")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(Theme.background, for: .navigationBar)
-        .toolbarBackground(.visible, for: .navigationBar)
-        .toolbarColorScheme(.dark, for: .navigationBar)
+        .navigationBarHidden(true)
     }
 }
 
 // MARK: - Catalog
 
+/// Catalog ca în poze: bară sus, titlu mare, tab „Canale” accent
+/// subliniat (Filme/Seriale rămân tab-uri), câmp pastilă „Numele
+/// grupului”, grupuri rânduri simple plate.
 struct CatalogView: View {
     @EnvironmentObject var app: AppState
     let openRoute: (Route) -> Void
+    let openAccount: () -> Void
     @State private var section: ChannelSection = .live
     @State private var searchText = ""
 
@@ -252,6 +344,12 @@ struct CatalogView: View {
             AppBackground()
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    TopBar(isRefreshing: app.isRefreshing,
+                           onRefresh: {
+                               Task { await app.refreshFromServer() }
+                           },
+                           onSettings: { openRoute(.settings) },
+                           onAccount: openAccount)
                     ScreenTitle(title: "Catalog")
                     sectionTabs
                     AppTextField(placeholder: "Numele grupului", text: $searchText)
@@ -265,7 +363,7 @@ struct CatalogView: View {
                                 ? "În această secțiune nu sunt canale în lista ta."
                                 : "Încearcă alt nume de grup.")
                     } else {
-                        LazyVStack(spacing: 10) {
+                        LazyVStack(spacing: 0) {
                             ForEach(visibleGroups) { group in
                                 GroupRow(group: group) {
                                     openRoute(.group(name: group.name, section: section))
@@ -282,26 +380,13 @@ struct CatalogView: View {
         .navigationBarHidden(true)
     }
 
-    /// Tab-uri de secțiune; cel selectat e subliniat cu accent albastru deschis.
     private var sectionTabs: some View {
-        HStack(spacing: 22) {
+        HStack(spacing: 26) {
             ForEach(ChannelSection.allCases, id: \.self) { item in
-                let selected = section == item
-                Button {
+                UnderlineTab(title: item == .live ? "Canale" : item.title,
+                             selected: section == item) {
                     section = item
-                } label: {
-                    VStack(spacing: 6) {
-                        Text(item == .live ? "Canale" : item.title)
-                            .font(.headline.weight(selected ? .bold : .medium))
-                            .foregroundStyle(selected ? Theme.textPrimary : Theme.silverDim)
-                        RoundedRectangle(cornerRadius: 2, style: .continuous)
-                            .fill(selected ? Theme.accent : Color.clear)
-                            .frame(height: 3)
-                    }
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selected ? [.isSelected] : [])
             }
             Spacer()
         }
@@ -310,6 +395,9 @@ struct CatalogView: View {
 
 // MARK: - Canalele unui grup
 
+/// Lista unui grup ca în poze: antet propriu cu înapoi circular stânga,
+/// titlul grupului centrat, pastilă dreapta cu reîmprospătare + setări
+/// (acțiuni reale), căutare pastilă sub antet, rânduri înalte plate.
 struct GroupChannelsView: View {
     @EnvironmentObject var app: AppState
     let groupName: String
@@ -327,7 +415,31 @@ struct GroupChannelsView: View {
         ZStack {
             AppBackground()
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 14) {
+                    BackHeader(title: groupName) {
+                        HeaderPill {
+                            Button {
+                                Task { await app.refreshFromServer() }
+                            } label: {
+                                if app.isRefreshing {
+                                    ProgressView()
+                                        .tint(Theme.silver)
+                                        .frame(width: 20, height: 20)
+                                } else {
+                                    Image(systemName: "arrow.clockwise")
+                                        .font(.system(size: 17, weight: .semibold))
+                                }
+                            }
+                            .accessibilityLabel("Reîmprospătează lista")
+                            Button {
+                                openRoute(.settings)
+                            } label: {
+                                Image(systemName: "gearshape.fill")
+                                    .font(.system(size: 17, weight: .semibold))
+                            }
+                            .accessibilityLabel("Setări")
+                        }
+                    }
                     AppTextField(placeholder: "Caută în grup", text: $searchText)
                     if channels.isEmpty {
                         EmptyStateView(
@@ -337,7 +449,7 @@ struct GroupChannelsView: View {
                                 ? "Grupul este gol."
                                 : "Niciun canal cu acest nume în grup.")
                     } else {
-                        LazyVStack(spacing: 10) {
+                        LazyVStack(spacing: 0) {
                             ForEach(channels) { channel in
                                 ChannelRow(channel: channel, showGroup: false) {
                                     openRoute(.player(channel))
@@ -351,10 +463,6 @@ struct GroupChannelsView: View {
                 .padding(.top, 12)
             }
         }
-        .navigationTitle(groupName)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(Theme.background, for: .navigationBar)
-        .toolbarBackground(.visible, for: .navigationBar)
-        .toolbarColorScheme(.dark, for: .navigationBar)
+        .navigationBarHidden(true)
     }
 }

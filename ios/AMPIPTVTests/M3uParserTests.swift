@@ -65,6 +65,60 @@ final class M3uParserTests: XCTestCase {
         XCTAssertEqual(channels[1].name, "fara-extinf.m3u8")
     }
 
+    func testExternalSubtitleFromAttributeAndSubFile() {
+        let content = """
+        #EXTM3U
+        #EXTINF:-1 tvg-logo="https://exemplu.ro/herbie.jpg" group-title="Filme" subtitles="https://exemplu.ro/r2-subtitle?key=herbie&token=abc",Herbie Fully Loaded (2005)
+        #EXTVLCOPT:sub-file=https://exemplu.ro/r2-subtitle?key=herbie&token=abc
+        https://exemplu.ro/herbie.mp4
+        #EXTINF:-1 group-title="Filme",Film doar cu sub-file
+        #EXTVLCOPT:sub-file=https://exemplu.ro/film.ro.vtt
+        https://exemplu.ro/film.mp4
+        #EXTINF:-1 group-title="Filme" subtitles="cale/locala.srt",Film fara subtitrare valida
+        https://exemplu.ro/alt.mp4
+        #EXTINF:-1 group-title="Romania",Canal Live
+        https://exemplu.ro/live.m3u8
+        """
+        let channels = M3uParser.parse(content)
+        XCTAssertEqual(channels.count, 4)
+        XCTAssertEqual(channels[0].subtitleUrl,
+                       "https://exemplu.ro/r2-subtitle?key=herbie&token=abc")
+        XCTAssertEqual(channels[0].section, .movies)
+        XCTAssertEqual(channels[1].subtitleUrl,
+                       "https://exemplu.ro/film.ro.vtt")
+        XCTAssertNil(channels[2].subtitleUrl)
+        XCTAssertNil(channels[3].subtitleUrl)
+    }
+
+    func testWebVttParseAndLookup() {
+        let vtt = """
+        WEBVTT
+
+        NOTE comentariu ignorat
+
+        1
+        00:00:01.000 --> 00:00:03.500
+        <i>Salut, Herbie!</i>
+
+        00:01:02,250 --> 00:01:05.000 align:center
+        Prima linie
+        a doua &amp; ultima
+
+        02:00.000 --> 02:02.000
+        Fara ore in timp
+        """
+        let cues = WebVttParser.parse(vtt)
+        XCTAssertEqual(cues.count, 3)
+        XCTAssertEqual(cues[0].text, "Salut, Herbie!")
+        XCTAssertEqual(cues[1].start, 62.25, accuracy: 0.001)
+        XCTAssertEqual(cues[1].text, "Prima linie\na doua & ultima")
+        XCTAssertEqual(WebVttParser.text(at: 2, in: cues), "Salut, Herbie!")
+        XCTAssertNil(WebVttParser.text(at: 10, in: cues))
+        XCTAssertEqual(WebVttParser.text(at: 121, in: cues),
+                       "Fara ore in timp")
+        XCTAssertNil(WebVttParser.text(at: 200, in: cues))
+    }
+
     func testFavoriteKeyStable() {
         let a = Channel(name: "Pro TV", url: "https://exemplu.ro/p.m3u8",
                         group: "Romania", logo: nil, tvgId: nil, section: .live,

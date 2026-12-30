@@ -3,7 +3,9 @@ import SwiftUI
 // MARK: - Ghid TV (EPG)
 
 /// Ecranul „Ghid TV”: canalele live cu programul curent real din EPG,
-/// bara de progres și ora de final; fără date, „Program indisponibil”.
+/// bara de progres și orele început–sfârșit; fără date, „Program
+/// indisponibil”. Nu mai e tab în bara de jos: se deschide din foaia +
+/// („Cont și listă”) și din Setări, cu antet propriu înapoi + pastilă.
 struct GuideView: View {
     @EnvironmentObject var app: AppState
     let openRoute: (Route) -> Void
@@ -24,9 +26,28 @@ struct GuideView: View {
         ZStack {
             AppBackground()
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    ScreenTitle(title: "Ghid TV",
-                                subtitle: "Ce se difuzează acum, pe fiecare canal")
+                VStack(alignment: .leading, spacing: 14) {
+                    BackHeader(title: "Ghid TV") {
+                        HeaderPill {
+                            Button {
+                                app.loadEpgInBackground(force: true)
+                            } label: {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 17, weight: .semibold))
+                            }
+                            .accessibilityLabel("Reîmprospătează ghidul TV")
+                            Button {
+                                openRoute(.settings)
+                            } label: {
+                                Image(systemName: "gearshape.fill")
+                                    .font(.system(size: 17, weight: .semibold))
+                            }
+                            .accessibilityLabel("Setări")
+                        }
+                    }
+                    Text("Ce se difuzează acum, pe fiecare canal")
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.silver)
                     Text(app.epgStatus)
                         .font(.caption)
                         .foregroundStyle(Theme.silverDim)
@@ -40,7 +61,7 @@ struct GuideView: View {
                                 ? "Lista este goală deocamdată."
                                 : "Niciun canal cu acest nume.")
                     } else {
-                        LazyVStack(spacing: 10) {
+                        LazyVStack(spacing: 0) {
                             ForEach(channels) { channel in
                                 ChannelRow(channel: channel, showGroup: false) {
                                     openRoute(.player(channel))

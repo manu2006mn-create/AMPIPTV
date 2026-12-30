@@ -491,8 +491,8 @@ enum Epg {
     }
 }
 
-/// Actualizare iOS: verificare de versiune + îndrumare spre AltStore
-/// (instalarea directă nu e posibilă fără App Store/TestFlight).
+/// Actualizare iOS: verificare de versiune + îndrumare spre iloader
+/// (Import IPA; instalarea directă nu e posibilă fără App Store/TestFlight).
 /// Mecanism ca la Android: `versionCode` (numărul de build) și
 /// `versionName` cresc împreună cu `project.yml`, în același commit.
 enum UpdateChecker {

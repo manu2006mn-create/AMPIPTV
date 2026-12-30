@@ -2,10 +2,14 @@ import SwiftUI
 
 // MARK: - Favorite
 
+/// Favorite ca în poze: bară sus, titlu, „Canale (N)” accent subliniat;
+/// gol = ilustrație mare folder gradient albastru-argintiu cu stea albă
+/// + text centrat; cu favorite = rânduri plate.
 struct FavoritesView: View {
     @EnvironmentObject var app: AppState
     let openRoute: (Route) -> Void
     let goToCatalog: () -> Void
+    let openAccount: () -> Void
 
     var body: some View {
         let favorites = app.favoriteChannels
@@ -13,20 +17,42 @@ struct FavoritesView: View {
             AppBackground()
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    TopBar(isRefreshing: app.isRefreshing,
+                           onRefresh: {
+                               Task { await app.refreshFromServer() }
+                           },
+                           onSettings: { openRoute(.settings) },
+                           onAccount: openAccount)
                     ScreenTitle(title: "Favorite")
-                    Text("Canale (\(favorites.count))")
-                        .font(.headline)
-                        .foregroundStyle(Theme.silver)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Canale (\(favorites.count))")
+                            .font(.headline.bold())
+                            .foregroundStyle(Theme.accent)
+                        RoundedRectangle(cornerRadius: 2, style: .continuous)
+                            .fill(Theme.accent)
+                            .frame(width: 64, height: 3)
+                    }
 
                     if favorites.isEmpty {
-                        EmptyStateView(
-                            systemImage: "star",
-                            title: "Nu ai favorite încă",
-                            message: "Apasă steaua de lângă un canal ca să-l găsești aici, la îndemână.")
-                        Button("Descoperă canale") { goToCatalog() }
-                            .buttonStyle(PrimaryButtonStyle())
+                        VStack(spacing: 18) {
+                            FavoritesEmptyIllustration()
+                                .padding(.top, 36)
+                            Text("Nu ai favorite încă")
+                                .font(.title3.bold())
+                                .foregroundStyle(Theme.textPrimary)
+                                .multilineTextAlignment(.center)
+                            Text("Apasă steaua de lângă un canal ca să-l găsești aici, la îndemână.")
+                                .font(.subheadline)
+                                .foregroundStyle(Theme.silver)
+                                .multilineTextAlignment(.center)
+                            Button("Descoperă canale") { goToCatalog() }
+                                .buttonStyle(PrimaryButtonStyle())
+                                .padding(.top, 6)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal, 24)
                     } else {
-                        LazyVStack(spacing: 10) {
+                        LazyVStack(spacing: 0) {
                             ForEach(favorites) { channel in
                                 ChannelRow(channel: channel) {
                                     openRoute(.player(channel))
@@ -44,11 +70,44 @@ struct FavoritesView: View {
     }
 }
 
+/// Folder mare în gradient albastru-argintiu cu stea albă, desenat cu
+/// SwiftUI shapes (starea goală Favorite, ca în poză dar fără roz).
+struct FavoritesEmptyIllustration: View {
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(Theme.accent.opacity(0.14))
+                .frame(width: 220, height: 220)
+            // Clapa folderului.
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Theme.silver.opacity(0.85))
+                .frame(width: 96, height: 34)
+                .offset(x: -52, y: -62)
+            // Corpul folderului.
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .fill(Theme.accentGradient)
+                .frame(width: 210, height: 150)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .stroke(Theme.silverBorder, lineWidth: 1))
+                .shadow(color: Theme.accent.opacity(0.35), radius: 16, y: 6)
+            Image(systemName: "star.fill")
+                .font(.system(size: 62, weight: .bold))
+                .foregroundStyle(Color.white)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 // MARK: - Căutare
 
+/// Căutare ca în poze: bară sus, titlu mare, câmp pastilă „Canal sau
+/// grup de canale”; gol inițial = spațiu gol (fără ilustrație mare),
+/// rezultate grupuri + canale rânduri plate.
 struct SearchView: View {
     @EnvironmentObject var app: AppState
     let openRoute: (Route) -> Void
+    let openAccount: () -> Void
     @State private var searchText = ""
 
     private var query: String {
@@ -74,24 +133,29 @@ struct SearchView: View {
             AppBackground()
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    TopBar(isRefreshing: app.isRefreshing,
+                           onRefresh: {
+                               Task { await app.refreshFromServer() }
+                           },
+                           onSettings: { openRoute(.settings) },
+                           onAccount: openAccount)
                     ScreenTitle(title: "Căutare")
                     AppTextField(placeholder: "Canal sau grup de canale",
                                  text: $searchText)
 
                     if query.isEmpty {
-                        EmptyStateView(
-                            systemImage: "magnifyingglass",
-                            title: "Ce cauți?",
-                            message: "Scrie numele unui canal sau al unui grup de canale.")
+                        // Ca în poză: spațiu gol generos, fără ilustrație.
+                        Color.clear.frame(height: 320)
                     } else if matchingGroups.isEmpty && matchingChannels.isEmpty {
-                        EmptyStateView(
-                            systemImage: "magnifyingglass",
-                            title: "Niciun rezultat",
-                            message: "Nu am găsit nimic pentru „\(query)”.")
+                        Text("Niciun rezultat pentru „\(query)”.")
+                            .font(.subheadline)
+                            .foregroundStyle(Theme.silver)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .padding(.top, 48)
                     } else {
                         if !matchingGroups.isEmpty {
                             sectionHeader("Grupuri")
-                            LazyVStack(spacing: 10) {
+                            LazyVStack(spacing: 0) {
                                 ForEach(matchingGroups) { group in
                                     GroupRow(group: group) {
                                         openRoute(.group(name: group.name, section: nil))
@@ -101,7 +165,7 @@ struct SearchView: View {
                         }
                         if !matchingChannels.isEmpty {
                             sectionHeader("Canale")
-                            LazyVStack(spacing: 10) {
+                            LazyVStack(spacing: 0) {
                                 ForEach(matchingChannels) { channel in
                                     ChannelRow(channel: channel) {
                                         openRoute(.player(channel))
@@ -126,206 +190,239 @@ struct SearchView: View {
     }
 }
 
-// MARK: - Adaugă playlist (opțiune secundară, după aprobare)
+// MARK: - Setări
 
-struct AddPlaylistView: View {
+/// Setări ca în poze: antet înapoi + titlu centrat, listă simplă de
+/// rânduri închise plate, secțiuni cu etichete mici gri, chevron dreapta,
+/// comutatoare accent albastru doar reale. Doar setări reale existente:
+/// fără Device ID pe ecranul principal, fără URL playlist, fără
+/// Premium/DNS. Activarea rămâne doar prin e-mail.
+struct SettingsView: View {
     @EnvironmentObject var app: AppState
-    @Environment(\.dismiss) private var dismiss
-    @State private var urlText = ""
-    @State private var errorText: String?
+    let openRoute: (Route) -> Void
+    @State private var confirmReset = false
+    /// Comutator real: schimbă afișarea orelor EPG peste tot (EpgTime).
+    @AppStorage(SettingsKeys.use24HourFormat) private var use24HourFormat = true
+    /// Comutator real: subtitrarea externă română pornește automat
+    /// la filme (PlaybackController citește aceeași cheie).
+    @AppStorage(SettingsKeys.autoSubtitles) private var autoSubtitles = true
 
     var body: some View {
         ZStack {
             AppBackground()
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    HStack {
-                        ScreenTitle(title: "Adaugă playlist")
-                        Spacer()
-                        Button {
-                            dismiss()
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.footnote.weight(.bold))
-                                .foregroundStyle(Theme.silver)
-                                .frame(width: 34, height: 34)
-                                .background(Circle().fill(Theme.surfaceMuted))
-                                .overlay(Circle().stroke(Theme.silverBorder, lineWidth: 1))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Închide")
-                    }
-
-                    Text("Opțiune secundară: lista principală rămâne cea primită automat din panoul administratorului. Aici poți adăuga propriul playlist M3U, după aprobare.")
-                        .font(.subheadline)
-                        .foregroundStyle(Theme.silver)
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("URL M3U")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Theme.textPrimary)
-                        AppTextField(placeholder: "https://…/playlist.m3u",
-                                     text: $urlText,
-                                     systemImage: "link",
-                                     keyboard: .URL,
-                                     submitLabel: .go) {
-                            submit()
-                        }
-                    }
-
-                    if let errorText {
-                        Label(errorText, systemImage: "exclamationmark.triangle.fill")
-                            .font(.subheadline)
-                            .foregroundStyle(Theme.silver)
-                            .padding(12)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .fill(Theme.surfaceMuted))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .stroke(Theme.silverBorder, lineWidth: 1))
-                    }
-
-                    Button {
-                        submit()
-                    } label: {
-                        if app.isAddingPlaylist {
-                            HStack(spacing: 10) {
-                                ProgressView().tint(Theme.onAccent)
-                                Text("Se adaugă…")
+                VStack(alignment: .leading, spacing: 22) {
+                    BackHeader(title: "Setări") {
+                        HeaderPill {
+                            Button {
+                                Task { await app.refreshFromServer() }
+                            } label: {
+                                if app.isRefreshing {
+                                    ProgressView()
+                                        .tint(Theme.silver)
+                                        .frame(width: 20, height: 20)
+                                } else {
+                                    Image(systemName: "arrow.clockwise")
+                                        .font(.system(size: 17, weight: .semibold))
+                                }
                             }
-                        } else {
-                            Text("Adaugă playlist")
+                            .accessibilityLabel("Reîmprospătează lista")
                         }
                     }
-                    .buttonStyle(PrimaryButtonStyle(
-                        enabled: !urlText.trimmingCharacters(in: .whitespaces).isEmpty
-                            && !app.isAddingPlaylist))
-                    .disabled(urlText.trimmingCharacters(in: .whitespaces).isEmpty
-                              || app.isAddingPlaylist)
 
-                    if app.isCustomPlaylist {
-                        Button("Revino la lista din panou") {
-                            app.usePanelPlaylist()
-                            dismiss()
+                    section("CONT") {
+                        if let email = app.ownerEmail {
+                            valueRow(icon: "envelope.fill",
+                                     title: "E-mail cont", value: email)
                         }
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Theme.accent)
-                        .frame(maxWidth: .infinity)
+                        valueRow(icon: "list.bullet.rectangle.fill",
+                                 title: "Listă afișată",
+                                 value: app.isCustomPlaylist
+                                     ? "Playlist personalizat"
+                                     : "Lista din panou")
+                        valueRow(icon: "tv.fill", title: "Canale",
+                                 value: "\(app.channels.count)")
                     }
 
-                    Text("Playlistul personalizat se salvează doar pe acest dispozitiv și nu înlocuiește lista din panou: poți comuta oricând din selectorul de pe Acasă.")
+                    section("PREFERINȚE") {
+                        toggleRow(icon: "clock.fill",
+                                  title: "Format 24 de ore",
+                                  subtitle: "Orele din ghidul TV",
+                                  isOn: $use24HourFormat)
+                        toggleRow(icon: "captions.bubble.fill",
+                                  title: "Subtitrări automate",
+                                  subtitle: "Traducerea română pornește singură la filme",
+                                  isOn: $autoSubtitles)
+                        valueRow(icon: "globe", title: "Limbă",
+                                 value: "Română")
+                    }
+
+                    section("LISTĂ ȘI GHID TV") {
+                        actionRow(icon: "arrow.clockwise",
+                                  title: "Reîmprospătează lista",
+                                  showSpinner: app.isRefreshing) {
+                            Task { await app.refreshFromServer() }
+                        }
+                        if app.isCustomPlaylist {
+                            actionRow(icon: "list.bullet.rectangle",
+                                      title: "Revino la lista din panou") {
+                                app.usePanelPlaylist()
+                            }
+                        }
+                        actionRow(icon: "calendar.badge.clock",
+                                  title: "Ghid TV") {
+                            openRoute(.guide)
+                        }
+                        actionRow(icon: "arrow.triangle.2.circlepath",
+                                  title: "Reîmprospătează ghidul TV (EPG)") {
+                            app.loadEpgInBackground(force: true)
+                        }
+                        Text(app.epgStatus)
+                            .font(.footnote)
+                            .foregroundStyle(Theme.silverDim)
+                            .padding(.horizontal, 4)
+                    }
+
+                    section("ACTUALIZARE") {
+                        valueRow(icon: "info.circle.fill", title: "Versiune",
+                                 value: app.installedVersionName)
+                        actionRow(icon: "arrow.down.circle.fill",
+                                  title: "Verifică actualizări") {
+                            app.checkForUpdate(manual: true)
+                        }
+                        Text("Pe iPhone actualizarea se instalează prin iloader: descarcă AMPIPTV.ipa din release-ul ios-test de pe GitHub și importă-l în iloader (Import IPA).")
+                            .font(.footnote)
+                            .foregroundStyle(Theme.silverDim)
+                            .padding(.horizontal, 4)
+                    }
+
+                    section("ACTIVARE") {
+                        actionRow(icon: "envelope",
+                                  title: "Schimbă e-mailul") {
+                            app.changeEmail()
+                        }
+                        actionRow(icon: "arrow.counterclockwise",
+                                  title: "Resetează activarea",
+                                  destructive: true) {
+                            confirmReset = true
+                        }
+                    }
+
+                    Text("AMPIPTV pentru iPhone. Activarea e doar prin e-mail: lista vine automat din panoul administratorului după aprobare.")
                         .font(.footnote)
                         .foregroundStyle(Theme.silverDim)
+                        .padding(.horizontal, 4)
+
+                    BottomBarSpacer()
                 }
-                .padding(20)
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
             }
         }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-    }
-
-    private func submit() {
-        errorText = nil
-        Task {
-            if let error = await app.addCustomPlaylist(urlString: urlText) {
-                errorText = error
-            } else {
-                dismiss()
-            }
-        }
-    }
-}
-
-// MARK: - Setări
-
-struct SettingsView: View {
-    @EnvironmentObject var app: AppState
-    @State private var confirmReset = false
-
-    var body: some View {
-        ZStack {
-            AppBackground()
-            List {
-                Section("Cont") {
-                    if let email = app.ownerEmail {
-                        LabeledContent("E-mail", value: email)
-                    }
-                    LabeledContent("Device ID", value: app.deviceId)
-                        .textSelection(.enabled)
-                    LabeledContent("Listă afișată", value: app.playlistName)
-                    LabeledContent("Canale", value: "\(app.channels.count)")
-                }
-                .listRowBackground(Theme.surfaceMuted)
-
-                Section("Listă") {
-                    Button {
-                        Task { await app.refreshFromServer() }
-                    } label: {
-                        HStack {
-                            Text("Reîmprospătează lista de pe server")
-                            if app.isRefreshing {
-                                Spacer()
-                                ProgressView().tint(Theme.accent)
-                            }
-                        }
-                    }
-                    .disabled(app.isRefreshing)
-                    if app.isCustomPlaylist {
-                        Button("Revino la lista din panou") {
-                            app.usePanelPlaylist()
-                        }
-                    }
-                }
-                .listRowBackground(Theme.surfaceMuted)
-
-                Section("Ghid TV și actualizare") {
-                    LabeledContent("Versiune", value: app.installedVersionName)
-                    Text(app.epgStatus)
-                        .font(.footnote)
-                        .foregroundStyle(Theme.silver)
-                    Button("Reîmprospătează ghidul TV (EPG)") {
-                        app.loadEpgInBackground(force: true)
-                    }
-                    Button("Verifică actualizări") {
-                        app.checkForUpdate(manual: true)
-                    }
-                    Text("Pe iPhone actualizarea se instalează prin AltStore/SideStore, din release-ul ios-test de pe GitHub.")
-                        .font(.footnote)
-                        .foregroundStyle(Theme.silver)
-                }
-                .listRowBackground(Theme.surfaceMuted)
-
-                Section("Activare") {
-                    Button("Schimbă e-mailul") { app.changeEmail() }
-                    Button("Resetează activarea", role: .destructive) {
-                        confirmReset = true
-                    }
-                }
-                .listRowBackground(Theme.surfaceMuted)
-
-                Section {
-                    Text("AMPIPTV pentru iPhone. Lista principală vine automat din panoul administratorului; playlistul personalizat e opțional, după aprobare.")
-                        .font(.footnote)
-                        .foregroundStyle(Theme.silver)
-                }
-                .listRowBackground(Theme.surfaceMuted)
-            }
-            .scrollContentBackground(.hidden)
-            .foregroundStyle(Theme.textPrimary)
-            .tint(Theme.accent)
-        }
-        .navigationTitle("Setări")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(Theme.background, for: .navigationBar)
-        .toolbarBackground(.visible, for: .navigationBar)
-        .toolbarColorScheme(.dark, for: .navigationBar)
+        .navigationBarHidden(true)
         .confirmationDialog(
             "Resetezi activarea? Vei avea nevoie de o aprobare nouă de la administrator.",
             isPresented: $confirmReset, titleVisibility: .visible) {
             Button("Resetează", role: .destructive) { app.resetActivation() }
             Button("Anulează", role: .cancel) {}
         }
+    }
+
+    private func section<Content: View>(
+        _ title: String, @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.caption.weight(.bold))
+                .foregroundStyle(Theme.silverDim)
+                .padding(.horizontal, 4)
+            VStack(spacing: 0) {
+                content()
+            }
+            .padding(.horizontal, 14)
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(Theme.surfaceMuted))
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(Theme.silverBorder, lineWidth: 1))
+        }
+    }
+
+    private func rowIcon(_ icon: String, destructive: Bool = false) -> some View {
+        Image(systemName: icon)
+            .font(.title3)
+            .foregroundStyle(destructive ? Color.red : Theme.accent)
+            .frame(width: 30)
+    }
+
+    private func valueRow(icon: String, title: String, value: String) -> some View {
+        HStack(spacing: 12) {
+            rowIcon(icon)
+            Text(title)
+                .font(.body)
+                .foregroundStyle(Theme.textPrimary)
+            Spacer(minLength: 8)
+            Text(value)
+                .font(.body)
+                .foregroundStyle(Theme.silver)
+                .lineLimit(1)
+                .multilineTextAlignment(.trailing)
+        }
+        .padding(.vertical, 13)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Theme.hairline).frame(height: 0.5)
+        }
+    }
+
+    private func toggleRow(icon: String, title: String, subtitle: String,
+                           isOn: Binding<Bool>) -> some View {
+        HStack(spacing: 12) {
+            rowIcon(icon)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.body)
+                    .foregroundStyle(Theme.textPrimary)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(Theme.silverDim)
+            }
+            Spacer(minLength: 8)
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                .tint(Theme.accent)
+        }
+        .padding(.vertical, 11)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Theme.hairline).frame(height: 0.5)
+        }
+    }
+
+    private func actionRow(icon: String, title: String,
+                           showSpinner: Bool = false,
+                           destructive: Bool = false,
+                           action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                rowIcon(icon, destructive: destructive)
+                Text(title)
+                    .font(.body)
+                    .foregroundStyle(destructive ? Color.red : Theme.textPrimary)
+                Spacer(minLength: 8)
+                if showSpinner {
+                    ProgressView().tint(Theme.accent)
+                } else {
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Theme.silverDim)
+                }
+            }
+            .padding(.vertical, 13)
+            .contentShape(Rectangle())
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(Theme.hairline).frame(height: 0.5)
+            }
+        }
+        .buttonStyle(.plain)
     }
 }

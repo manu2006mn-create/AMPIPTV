@@ -10,10 +10,19 @@ aprobă și pune lista din panou, iar aplicația primește lista automat.
 - Ecran „În așteptarea aprobării” cu Device ID, verificare automată la
   8 secunde și buton „Verifică acum”
 - După aprobare, lista pusă din panou se descarcă automat
-- Design albastru profund + argintiu: splash cu logo AMPIPTV centrat,
-  bară jos plutitoare rotunjită (Acasă, Catalog, buton + mare în mijloc,
-  Ghid TV, Favorite, Căutare), carduri albastre cu colțuri rotunjite
-- Ghid TV (EPG XMLTV real): tab propriu cu canalele live, programul
+- Design ca în pozele SmartTV Club, dar albastru-argintiu (fără roz):
+  fundal foarte închis albastru-negru, suprafețe gri-albastru închis,
+  accent albastru deschis. Splash cu logo AMPIPTV centrat; sus pe
+  ecranele principale logo mic + pastilă plutitoare închisă
+  (reîmprospătare listă, setări, profil/cont — acțiuni reale); jos bară
+  plutitoare pastilă închisă cu exact Acasă, Catalog, + mare circular
+  central, Favorite, Căutare (activul evidențiat). Ghidul TV nu mai e
+  tab: se deschide din foaia + „Cont și listă” (e-mail cont, numele
+  listei, număr canale, reîmprospătare, Ghid TV, Setări) și din Setări.
+  Fără adăugare playlist/Xtream/cod TV/Premium/control parental;
+  activarea rămâne doar prin e-mail, ca înainte
+- Ghid TV (EPG XMLTV real): ecran propriu (din + sau Setări) cu canalele
+  live, programul
   curent, bară de progres și ora de final; rândurile de canal din toate
   listele arată același program (sau „Program indisponibil”, onest).
   Sursa: întâi antetul playlistului (`url-tvg`/`x-tvg-url`/`tvg-url`),
@@ -24,30 +33,52 @@ aprobă și pune lista din panou, iar aplicația primește lista automat.
   ore, manual din Setări sau prin tragere în jos în Ghid; potrivire după
   `tvg-id` cu fallback pe nume normalizat; ore convertite corect în
   fusul local. Acoperirea depinde de ghid.
-- Acasă: logo mic + selector playlist (lista din panou / cont, sau
-  playlistul personalizat) + setări/cont, „Cele mai vizionate” cu carduri
-  orizontale și „Vezi tot” (istoric local: număr de redări + ultima dată;
-  fără istoric se arată „Recomandate”), „Grupuri de canale” cu număr de
-  elemente
-- Catalog: tab-uri Canale / Filme / Seriale (cel selectat subliniat),
-  căutare după numele grupului, lista grupurilor cu număr de elemente
-- Butonul +: „Adaugă playlist” M3U după URL, ca opțiune secundară după
-  aprobare; nu înlocuiește lista din panou (fișier separat, comutare din
-  selectorul de pe Acasă)
-- Favorite: „Canale (n)”, stare goală cu ilustrație SF Symbol;
-  Căutare: canale + grupuri după nume
-- Lista canalelor unui grup: rânduri albastre, logo pătrat rotunjit,
-  stea de favorit (toggle)
-- Player AVPlayer pentru HLS, cu antete User-Agent/Referer din playlist:
-  video sus, controale, grup + logo + nume, buton de favorit, butoane
-  Subtitrări/Audio cu pistele reale din stream (inclusiv „Fără
-  subtitrare”; fără piste, butonul spune „Fără subtitrări disponibile”),
-  secțiune „Program” cu acum/urmează și lista zilei din EPG, overlay cu
-  numele canalului + programul curent care dispare după ~4 secunde,
-  mini-player jos la revenirea în listă (redarea continuă, programul
-  curent afișat, atingerea redeschide playerul)
+- Acasă: pastilă lată „Lista: Lista din panou” (fără URL brut; meniul
+  are doar comutarea la un playlist personalizat deja salvat și
+  revenirea la panou, fără „Adaugă playlist”), ilustrație mare TV cu
+  play în gradient albastru-argintiu + logo, titlul „Toate canalele
+  tale preferate într-o singură aplicație”, subtitlu, buton mare
+  „Începe vizionarea” (duce la Catalog), spațiu generos; dedesubt, la
+  scroll, „Cele mai vizionate” cu carduri orizontale și „Vezi tot”
+  (istoric local; fără istoric „Recomandate”) + „Grupuri de canale”
+- Catalog: titlu mare, tab „Canale” accent subliniat (Filme/Seriale
+  rămân tab-uri), câmp pastilă „Numele grupului”, grupuri rânduri
+  simple plate (folder outline argintiu, nume, „N elemente”,
+  separator fin, fără carduri/chevron)
+- Favorite: „Canale (N)” accent subliniat; gol = ilustrație mare folder
+  gradient albastru-argintiu cu stea albă + text centrat; cu favorite
+  rânduri plate. Căutare: câmp pastilă „Canal sau grup de canale”,
+  gol inițial spațiu gol (fără ilustrație mare), rezultate grupuri +
+  canale rânduri plate
+- Lista canalelor unui grup: antet propriu (înapoi circular, titlu
+  centrat, pastilă reîmprospătare + setări), căutare pastilă, rânduri
+  înalte plate: logo pătrat rotunjit ~64, nume, insignă „HD”, program
+  curent + ore început–sfârșit + bară progres EPG subțire, stea dreapta
+- Player AVPlayer pentru HLS, cu antete User-Agent/Referer din playlist,
+  așezare ca în poze: video sus pe toată lățimea (margini 0), controale
+  suprapuse reale — minimizare/înapoi la listă (mini-playerul continuă),
+  canal anterior/următor din același grup/listă la live (schimbare în
+  același ecran), -10s/+10s la filme/VOD, pauză/redare mare central,
+  PiP + fullscreen dreapta jos, bară de progres cu ore (programul
+  curent la live, timpul filmului la VOD), etichetă „ÎN DIRECT” la
+  live. Sub video: etichetă grup, logo + numele canalului mare,
+  „HH:mm Titlu program curent”, bară de acțiuni rotunjită închisă cu
+  favorite / subtitrări (CC) / audio (meniurile reale cu pistele din
+  stream, inclusiv „Fără subtitrare”). Apoi „Program” mare, zile ca
+  pastile pătrate rotunjite (azi evidențiat; ziua aleasă arată
+  programele ei din EPG sau mesaj onest), carduri EPG închise pe ore.
+  Filmele din catalog cu subtitrare externă în playlist (`subtitles="..."`
+  / `#EXTVLCOPT:sub-file=`) pornesc automat cu traducerea română,
+  afișată ca overlay sincronizat (AVPlayer nu încarcă singur VTT extern
+  la MP4); se oprește/pornește din meniul Subtitrări („Română” /
+  „Fără subtitrare”), inclusiv în fullscreen. În fereastra PiP iOS
+  arată doar imaginea, fără overlay-ul de subtitrare.
+  Controalele suprapuse dispar după ~4 secunde și revin la atingere;
+  dublu-tap = fullscreen; mini-player jos la revenirea în listă
+  (redarea continuă, programul curent afișat, atingerea redeschide
+  playerul)
 - Actualizare: verificare tăcută la pornire și manuală din Setări; dacă
-  există build mai nou, anunț cu îndrumare spre AltStore/SideStore și
+  există build mai nou, anunț cu îndrumare spre iloader (Import IPA) și
   link spre release-ul `ios-test` (instalare directă nu e posibilă pe
   iOS fără App Store/TestFlight). Mecanism: numărul de build
   (`CURRENT_PROJECT_VERSION`) și versiunea din `project.yml` cresc
@@ -64,8 +95,14 @@ aprobă și pune lista din panou, iar aplicația primește lista automat.
   Verificare: pornește un canal, apasă butonul PiP sau ieși din
   aplicație (fereastra mică trebuie să rămână), stinge ecranul
   (sunetul continuă), răspunde la un mesaj (video-ul rămâne mic).
-- Setări: cont + Device ID, reîmprospătare listă de pe server,
-  schimbare e-mail, resetare activare
+- Setări: antet înapoi + titlu centrat, rânduri închise plate cu
+  secțiuni etichetate mic gri și chevron; doar setări reale — cont
+  e-mail, listă afișată, canale, format 24 de ore (schimbă chiar
+  afișarea orelor EPG), subtitrări automate la filme (legat real de
+  pornirea traducerii române), limbă Română (informativ),
+  reîmprospătare listă, Ghid TV/EPG, verificare actualizări + versiune,
+  schimbă e-mail, resetare activare cu confirmare. Fără Device ID pe
+  ecranul principal de setări, fără URL playlist, fără Premium/DNS
 - Mesaje clare: abonament inactiv/expirat, dispozitiv dezactivat,
   aprobat dar fără listă încă, erori de rețea
 - Expirare automată: verificare la pornire, la fiecare 15 minute și la
@@ -82,23 +119,24 @@ cel personalizat în fișiere private separate ale aplicației.
 Streamurile IPTV sunt adesea `http`, de aceea aplicația are excepția
 ATS `NSAllowsArbitraryLoads` — fără ea AVPlayer refuză canalele http.
 
-## Cum testezi pe iPhone (AltStore / SideStore)
+## Cum testezi pe iPhone (iloader)
 
-Pe iOS nu există APK/Downloader. Varianta de test fără cont plătit:
+Pe iOS nu există APK/Downloader. Manu instalează prin **iloader** de pe
+PC (AltStore nu i-a mers la login):
 
-1. Instalează **AltStore** (altstore.io) sau **SideStore** pe PC și pe iPhone,
-   cu Apple ID-ul tău gratuit.
-2. Descarcă `AMPIPTV.ipa` din release-ul `ios-test` de pe GitHub:
+1. Descarcă `AMPIPTV.ipa` din release-ul `ios-test` de pe GitHub:
    `https://github.com/manu2006mn-create/AMPIPTV/releases/download/ios-test/AMPIPTV.ipa`
-3. Deschide IPA-ul cu AltStore/SideStore și instalează-l pe iPhone.
-4. Pe iPhone: Setări → General → VPN și gestionare dispozitive →
+2. În iloader, cu iPhone-ul conectat la PC: **Import IPA** și alege
+   `AMPIPTV.ipa`; așteaptă instalarea.
+3. Pe iPhone: Setări → General → VPN și gestionare dispozitive →
    ai încredere în certificatul tău de dezvoltator.
-5. Deschide AMPIPTV, bagă e-mailul, aprobă cererea din panou și pune lista.
+4. Deschide AMPIPTV, bagă e-mailul, aprobă cererea din panou și pune lista.
+5. La actualizare repeți pașii 1–2 cu IPA-ul nou (fără să ștergi
+   aplicația, ca să nu pierzi activarea).
 
-**Important:** cu Apple ID gratuit, aplicația expiră după **7 zile**.
-AltStore o reîmprospătează automat când iPhone-ul și PC-ul sunt pe
-același Wi-Fi și AltServer rulează; altfel o reinstalezi din AltStore
-(fără să pierzi activarea, dacă nu ștergi aplicația).
+**Important:** cu Apple ID gratuit, aplicația expiră după **7 zile**;
+o reinstalezi din iloader (Import IPA) peste cea existentă. AltStore /
+SideStore rămân alternative, dar nu sunt calea folosită de Manu.
 
 Alternativa fără expirare: cont **Apple Developer** (99 USD/an) +
 **TestFlight** — atunci IPA-ul se semnează cu certificatul tău și se
@@ -125,11 +163,13 @@ publică `AMPIPTV.ipa` în release-ul `ios-test`, cu link direct.
 
 - Aici nu există Mac/Xcode local: compilarea reală și testele rulează
   în CI (GitHub Actions, macOS) la primul push.
-- IPA-ul din CI e **nesemnat**; AltStore/SideStore îl semnează cu
-  Apple ID-ul tău la instalare.
+- IPA-ul din CI e **nesemnat**; iloader îl semnează cu Apple ID-ul tău
+  la instalare (Import IPA).
 - Fără Xtream sau control parental deocamdată. EPG-ul acoperă doar
   canalele prezente în ghidul public/din playlist; restul arată onest
   „Program indisponibil”. Singurul playlist în plus față
-  de lista din panou e cel M3U adăugat manual cu butonul +, după aprobare.
+  de lista din panou e un playlist personalizat deja salvat pe
+  dispozitiv din versiuni vechi (doar comutare/întoarcere; nu se mai
+  adaugă playlisturi noi din interfață).
 - Unele streamuri cu codecuri neacceptate de AVPlayer (de ex. anumite
   MKV/HEVC) pot să nu pornească pe iPhone, chiar dacă merg pe Android.

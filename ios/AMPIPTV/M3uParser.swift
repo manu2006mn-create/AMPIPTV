@@ -29,6 +29,9 @@ struct Channel: Identifiable, Hashable {
     let section: ChannelSection
     let userAgent: String?
     let referer: String?
+    /// Subtitrare externă (WebVTT) din atributul `subtitles="..."` sau
+    /// din `#EXTVLCOPT:sub-file=...`, pentru filmele din catalog.
+    var subtitleUrl: String? = nil
 
     var id: String { favoriteKey }
 
@@ -44,9 +47,11 @@ struct Channel: Identifiable, Hashable {
 }
 
 /// Parser M3U echivalent celui din aplicația Android:
-/// - atribute #EXTINF: tvg-id, tvg-name, tvg-logo, group-title (cu/fără ghilimele)
+/// - atribute #EXTINF: tvg-id, tvg-name, tvg-logo, group-title, subtitles
+///   (cu/fără ghilimele)
 /// - numele canalului: după prima virgulă aflată în afara ghilimelelor
-/// - #EXTGRP ca grup implicit, #EXTVLCOPT pentru User-Agent/Referer
+/// - #EXTGRP ca grup implicit, #EXTVLCOPT pentru User-Agent/Referer și
+///   sub-file (subtitrare externă)
 /// - ordinea din playlist este păstrată
 enum M3uParser {
 
@@ -57,6 +62,7 @@ enum M3uParser {
         var pendingGroup: String?
         var pendingUserAgent: String?
         var pendingReferer: String?
+        var pendingSubtitleUrl: String?
         var hasPending = false
 
         for rawLine in content.components(separatedBy: .newlines) {
@@ -81,6 +87,7 @@ enum M3uParser {
                 pendingGroup = nil
                 pendingUserAgent = nil
                 pendingReferer = nil
+                pendingSubtitleUrl = nil
                 hasPending = true
             } else if lower.hasPrefix("#extgrp:") {
                 pendingGroup = String(line.dropFirst("#EXTGRP:".count))
@@ -94,6 +101,7 @@ enum M3uParser {
                     let value = parts[1].trimmingCharacters(in: .whitespaces)
                     if key == "http-user-agent" { pendingUserAgent = value }
                     if key == "http-referrer" || key == "http-referer" { pendingReferer = value }
+                    if key == "sub-file" { pendingSubtitleUrl = value }
                 }
             } else if line.hasPrefix("#") {
                 continue
@@ -105,7 +113,7 @@ enum M3uParser {
                     channels.append(makeChannel(
                         name: derived.isEmpty ? "Canal" : derived,
                         url: url, attrs: [:], group: nil,
-                        userAgent: nil, referer: nil))
+                        userAgent: nil, referer: nil, subtitleUrl: nil))
                 } else {
                     let name = [pendingName, pendingAttrs["tvg-name"]]
                         .compactMap { $0 }
@@ -113,7 +121,8 @@ enum M3uParser {
                     channels.append(makeChannel(
                         name: name, url: url, attrs: pendingAttrs,
                         group: pendingGroup,
-                        userAgent: pendingUserAgent, referer: pendingReferer))
+                        userAgent: pendingUserAgent, referer: pendingReferer,
+                        subtitleUrl: pendingSubtitleUrl))
                 }
                 hasPending = false
                 pendingAttrs = [:]
@@ -121,6 +130,7 @@ enum M3uParser {
                 pendingGroup = nil
                 pendingUserAgent = nil
                 pendingReferer = nil
+                pendingSubtitleUrl = nil
             }
         }
         return channels
@@ -128,7 +138,8 @@ enum M3uParser {
 
     private static func makeChannel(name: String, url: String, attrs: [String: String],
                                     group: String?, userAgent: String?,
-                                    referer: String?) -> Channel {
+                                    referer: String?,
+                                    subtitleUrl: String?) -> Channel {
         let finalGroup = [attrs["group-title"], group]
             .compactMap { $0 }
             .first { !$0.isEmpty } ?? "General"
@@ -140,7 +151,15 @@ enum M3uParser {
             tvgId: attrs["tvg-id"].flatMap { $0.isEmpty ? nil : $0 },
             section: classify(name: name, group: finalGroup, url: url),
             userAgent: userAgent,
-            referer: referer)
+            referer: referer,
+            // Atributul din #EXTINF are prioritate; #EXTVLCOPT:sub-file
+            // e rezerva. Doar adrese http(s).
+            subtitleUrl: [attrs["subtitles"], attrs["subtitle"], subtitleUrl]
+                .compactMap { $0?.trimmingCharacters(in: .whitespaces) }
+                .first {
+                    $0.lowercased().hasPrefix("http://")
+                        || $0.lowercased().hasPrefix("https://")
+                })
     }
 
     /// Separare Live / Filme / Seriale după grup, nume și extensie.
