@@ -13,7 +13,11 @@ data class Channel(
     val referer: String? = null,
     /** Subtitrare externă (WebVTT) din atributul `subtitles="..."` sau
      *  din `#EXTVLCOPT:sub-file=...`, pentru filmele din catalog. */
-    val subtitleUrl: String? = null
+    val subtitleUrl: String? = null,
+    /** Canal virtual 24/7 (episoade în buclă de pe serverul nostru):
+     *  la finalul episodului aplicația reîncarcă același URL și
+     *  serverul dă episodul următor. Filmele nu au acest marcaj. */
+    val isVirtualChannel: Boolean = false
 ) {
     /** Cheie stabilă pentru favorite, fără a depinde doar de tvg-id. */
     val favoriteKey: String get() = (name.lowercase() + "|" + url).hashCode().toString()
@@ -139,7 +143,12 @@ object M3uParser {
                     val value = candidate?.trim().orEmpty()
                     value.startsWith("http://", true) ||
                         value.startsWith("https://", true)
-                }?.trim()
+                }?.trim(),
+            // Marcaj explicit din playlist (amp-virtual="1") sau ruta
+            // cunoscută a canalelor virtuale de pe server: /canal/<id>.
+            isVirtualChannel = attrs["amp-virtual"]?.trim()?.lowercase()
+                in setOf("1", "true", "yes", "da") ||
+                isVirtualChannelUrl(url)
         )
     }
 
@@ -161,6 +170,21 @@ object M3uParser {
             return if (seriesWords.any { n.contains(it) }) Section.SERIES else Section.MOVIES
         }
         return Section.LIVE
+    }
+
+    private val virtualChannelPath =
+        Regex("(?i)^/canal/[a-z0-9-]+(\\.m3u8)?$")
+
+    /** URL de canal virtual 24/7: http(s) cu calea /canal/<id>. */
+    fun isVirtualChannelUrl(url: String): Boolean {
+        val value = url.trim()
+        if (!value.startsWith("http://", true) &&
+            !value.startsWith("https://", true)
+        ) return false
+        val afterScheme = value.substringAfter("://")
+        val path = "/" + afterScheme.substringAfter('/', "")
+            .substringBefore('?').substringBefore('#')
+        return virtualChannelPath.matches(path)
     }
 
     /**

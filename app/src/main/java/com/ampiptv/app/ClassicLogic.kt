@@ -15,6 +15,43 @@ import java.text.Normalizer
  */
 object ClassicLogic {
 
+    // ---------- canale virtuale 24/7: episodul următor automat ----------
+
+    /** Sub atâtea secunde redate, un „final” e suspect (buclă de eroare). */
+    const val VIRTUAL_QUICK_END_SECONDS = 60L
+
+    /** Câte finaluri rapide consecutive tolerăm înainte de mesaj de eroare. */
+    const val VIRTUAL_MAX_QUICK_ENDS = 3
+
+    enum class VirtualEndAction { RELOAD_NEXT_EPISODE, STOP, SHOW_ERROR }
+
+    /**
+     * Decizia la finalul redării unui canal virtual. Episodul normal
+     * (redat cel puțin [VIRTUAL_QUICK_END_SECONDS]) reîncarcă URL-ul
+     * canalului și serverul dă episodul următor; filmele și canalele
+     * obișnuite se opresc ca înainte. Finalurile suspect de rapide
+     * (serverul dă mereu un episod aproape terminat / fișier stricat)
+     * sunt numărate: după [VIRTUAL_MAX_QUICK_ENDS] consecutive arătăm
+     * eroarea cu Reîncearcă, nu învârtim la nesfârșit.
+     * Întoarce acțiunea și noul contor de finaluri rapide.
+     */
+    fun virtualEndAction(
+        isVirtualChannel: Boolean,
+        playedSeconds: Long,
+        quickEndCount: Int
+    ): Pair<VirtualEndAction, Int> {
+        if (!isVirtualChannel) return VirtualEndAction.STOP to 0
+        if (playedSeconds >= VIRTUAL_QUICK_END_SECONDS) {
+            return VirtualEndAction.RELOAD_NEXT_EPISODE to 0
+        }
+        val next = quickEndCount + 1
+        return if (next > VIRTUAL_MAX_QUICK_ENDS) {
+            VirtualEndAction.SHOW_ERROR to next
+        } else {
+            VirtualEndAction.RELOAD_NEXT_EPISODE to next
+        }
+    }
+
     // ---------- grupuri și subsecțiuni reale din playlist ----------
 
     /** Un grup din panoul de grupuri: grup simplu sau părinte cu subgrupuri. */

@@ -141,6 +141,8 @@ class MainActivity : AppCompatActivity() {
     private var mediaLoadGeneration = 0
     // Timeout pornire redare: o reîncercare automată, apoi mesaj clar.
     private var playbackRetryCount = 0
+    /** Finaluri suspect de rapide consecutive la canalul virtual curent. */
+    private var virtualQuickEndCount = 0
     private var playbackTimeoutRunnable: Runnable? = null
     private var playbackFailureDialogShown = false
     // Măsurare pornire: momentul pregătirii media, pentru log-ul
@@ -2839,6 +2841,7 @@ class MainActivity : AppCompatActivity() {
                     Player.STATE_ENDED -> {
                         cancelPlaybackTimeout()
                         setSpinnerVisible(false)
+                        handlePlaybackEnded()
                     }
                     // IDLE apare și la schimbarea sursei: nu anulăm
                     // timeout-ul încercării care tocmai pornește.
@@ -2878,6 +2881,7 @@ class MainActivity : AppCompatActivity() {
         playingIndex = ClassicLogic.wrapIndex(index, 0, ctx.items.size)
         listSelection = playingIndex
         playbackRetryCount = 0
+        virtualQuickEndCount = 0
         playbackFailureDialogShown = false
         val channel = ctx.items[playingIndex]
         store.saveLastChannel(channel.favoriteKey, channel.group)
@@ -2912,6 +2916,41 @@ class MainActivity : AppCompatActivity() {
         exo.seekTo(target)
         toast(if (deltaMs < 0) "-10 secunde" else "+10 secunde")
         showInfoBar()
+    }
+
+    /**
+     * Final de redare. La canalele virtuale 24/7 (Simsala Grimm & co.)
+     * reîncărcăm automat același URL de canal: serverul redirecționează
+     * la episodul care rulează acum, deci trece singur la episodul
+     * următor, fără intervenția utilizatorului. Filmele din catalog și
+     * canalele obișnuite se opresc la final, ca înainte. Protecție
+     * anti-buclă în ClassicLogic.virtualEndAction.
+     */
+    private fun handlePlaybackEnded() {
+        val channel = currentChannel() ?: return
+        if (screen != Screen.TV) return
+        val playedSeconds = (player?.currentPosition ?: 0L) / 1000L
+        val (action, nextCount) = ClassicLogic.virtualEndAction(
+            channel.isVirtualChannel, playedSeconds, virtualQuickEndCount
+        )
+        virtualQuickEndCount = nextCount
+        when (action) {
+            ClassicLogic.VirtualEndAction.STOP -> Unit
+            ClassicLogic.VirtualEndAction.RELOAD_NEXT_EPISODE -> {
+                playbackRetryCount = 0
+                setSpinnerVisible(true)
+                if (overlay == Overlay.NONE) showInfoBar()
+                loadChannelMedia(channel, startPositionMs = 0L,
+                    playWhenReady = true)
+            }
+            ClassicLogic.VirtualEndAction.SHOW_ERROR -> {
+                // Reîncărcările au eșuat repetat: mesaj clar cu
+                // Reîncearcă (dialogul existent), fără buclă infinită.
+                virtualQuickEndCount = 0
+                playbackRetryCount = 1
+                handlePlaybackFailure()
+            }
+        }
     }
 
     /** Programează timeout-ul de pornire pentru încercarea curentă. */

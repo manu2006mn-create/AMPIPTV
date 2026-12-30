@@ -226,4 +226,53 @@ class ClassicLogicTest {
             ClassicLogic.searchChannels(channels, "canal 4999").size
         )
     }
+
+    // ---------- canale virtuale 24/7 ----------
+
+    @Test
+    fun `canalul virtual reincarca episodul urmator la final normal`() {
+        val (action, count) = ClassicLogic.virtualEndAction(
+            isVirtualChannel = true, playedSeconds = 25 * 60, quickEndCount = 2
+        )
+        assertEquals(ClassicLogic.VirtualEndAction.RELOAD_NEXT_EPISODE, action)
+        assertEquals(0, count)
+    }
+
+    @Test
+    fun `filmul din catalog nu reporneste singur la final`() {
+        val (action, count) = ClassicLogic.virtualEndAction(
+            isVirtualChannel = false, playedSeconds = 90 * 60, quickEndCount = 0
+        )
+        assertEquals(ClassicLogic.VirtualEndAction.STOP, action)
+        assertEquals(0, count)
+    }
+
+    @Test
+    fun `finalurile rapide repetate opresc bucla cu eroare`() {
+        var count = 0
+        var action = ClassicLogic.VirtualEndAction.RELOAD_NEXT_EPISODE
+        repeat(ClassicLogic.VIRTUAL_MAX_QUICK_ENDS + 1) {
+            val result = ClassicLogic.virtualEndAction(true, 5, count)
+            action = result.first; count = result.second
+        }
+        assertEquals(ClassicLogic.VirtualEndAction.SHOW_ERROR, action)
+    }
+
+    @Test
+    fun `parserul recunoaste canalul virtual dupa URL si marcaj`() {
+        val content = """
+            #EXTM3U
+            #EXTINF:-1 tvg-id="simsala-grimm.ampiptv" group-title="Desene Animate",Simsala Grimm
+            https://exemplu.ro/canal/simsala-grimm?token=abc
+            #EXTINF:-1 amp-virtual="1" group-title="Desene Animate",Alt Canal
+            https://exemplu.ro/stream/alt
+            #EXTINF:-1 group-title="Filme",Herbie Fully Loaded (2005)
+            https://exemplu.ro/r2-video?key=Filme%2FHerbie.mp4
+            #EXTINF:-1 group-title="Romania",Canal Live
+            https://exemplu.ro/live.m3u8
+        """.trimIndent()
+        val channels = M3uParser.parse(content)
+        assertEquals(listOf(true, true, false, false),
+            channels.map { it.isVirtualChannel })
+    }
 }
