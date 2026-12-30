@@ -151,10 +151,10 @@ enum SubtitleSync {
         clamped(current - stepSeconds)
     }
 
-    /// Valorile salvate de versiunea cu semnul inversat se migrează
-    /// o singură dată prin negare (ex. −3 salvat greșit → +3 dorit).
-    static func migratedFromInvertedSign(_ saved: Double) -> Double {
-        clamped(-saved)
+    /// Valorile deja salvate și afișate corect se păstrează ca atare
+    /// la migrare (+2 = mai devreme rămâne +2, fără inversare).
+    static func migratedFromLegacy(_ saved: Double) -> Double {
+        clamped(saved)
     }
 
     /// Eticheta reglajului, cu direcția clară pentru utilizator.

@@ -228,12 +228,11 @@ final class Store {
         if defaults.object(forKey: key) != nil {
             return SubtitleSync.clamped(defaults.double(forKey: key))
         }
-        // Migrare o singură dată din cheia veche, unde semnul era
-        // inversat în interfață: valoarea salvată se neagă, ca
-        // intenția utilizatorului („mai devreme”) să rămână.
+        // Migrare o singură dată din cheia veche, păstrând sensul
+        // valorii afișate (+2 = mai devreme rămâne +2).
         let legacyKey = Self.legacySubtitleOffsetKey(title: title)
         if defaults.object(forKey: legacyKey) != nil {
-            let migrated = SubtitleSync.migratedFromInvertedSign(
+            let migrated = SubtitleSync.migratedFromLegacy(
                 defaults.double(forKey: legacyKey))
             defaults.set(migrated, forKey: key)
             defaults.removeObject(forKey: legacyKey)

@@ -58,9 +58,9 @@ final class SubtitlesTests: XCTestCase {
         var later = 0.0
         for _ in 1...5 { later = SubtitleSync.later(from: later) }
         XCTAssertEqual(later, -2.5)
-        // Migrarea valorii salvate cu semnul inversat.
-        XCTAssertEqual(SubtitleSync.migratedFromInvertedSign(-3), 3)
-        XCTAssertEqual(SubtitleSync.migratedFromInvertedSign(2.5), -2.5)
+        // Migrarea păstrează sensul valorii salvate corect afișate.
+        XCTAssertEqual(SubtitleSync.migratedFromLegacy(2), 2)
+        XCTAssertEqual(SubtitleSync.migratedFromLegacy(-2.5), -2.5)
     }
 
     func testOffsetStoredPerTitleWithDefaultZero() {
