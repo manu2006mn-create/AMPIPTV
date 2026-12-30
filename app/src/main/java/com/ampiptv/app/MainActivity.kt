@@ -29,6 +29,7 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.annotation.OptIn
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
@@ -38,6 +39,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
@@ -75,6 +77,9 @@ import java.util.concurrent.Executors
  * MAC sau control parental. O eventuală categorie de adulți din listă e
  * filtrată din interfață. Tema: albastru-argintiu, logo propriu, română.
  */
+// OptIn pentru API-urile Media3 marcate @UnstableApi folosite aici
+// (PlayerView.setKeepContentOnPlayerReset, DefaultMediaSourceFactory).
+@OptIn(UnstableApi::class)
 class MainActivity : AppCompatActivity() {
 
     private enum class Screen { ACTIVATION, WAITING, BLOCKED, TV }
@@ -3165,7 +3170,11 @@ class MainActivity : AppCompatActivity() {
                     KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
                         if (!isLive) { seekBy(10_000L); return true }
                     }
-                    KeyEvent.KEYCODE_LIST, KeyEvent.KEYCODE_TV_INPUT -> {
+                    // Nu există KEYCODE_LIST în android.view.KeyEvent;
+                    // tasta „listă/meniu conținut” de pe telecomenzile TV
+                    // e KEYCODE_TV_CONTENTS_MENU.
+                    KeyEvent.KEYCODE_TV_CONTENTS_MENU,
+                    KeyEvent.KEYCODE_TV_INPUT -> {
                         listSelection = playingIndex.coerceAtLeast(0)
                         openChannelList()
                         return true
