@@ -32,6 +32,10 @@ struct Channel: Identifiable, Hashable {
     /// Subtitrare externă (WebVTT) din atributul `subtitles="..."` sau
     /// din `#EXTVLCOPT:sub-file=...`, pentru filmele din catalog.
     var subtitleUrl: String? = nil
+    /// Canal virtual 24/7 (episoade în buclă de pe serverul nostru):
+    /// la finalul episodului aplicația reîncarcă același URL și
+    /// serverul dă episodul următor. Filmele nu au acest marcaj.
+    var isVirtualChannel: Bool = false
 
     var id: String { favoriteKey }
 
@@ -159,7 +163,13 @@ enum M3uParser {
                 .first {
                     $0.lowercased().hasPrefix("http://")
                         || $0.lowercased().hasPrefix("https://")
-                })
+                },
+            // Marcaj explicit din playlist (amp-virtual="1") sau ruta
+            // cunoscută a canalelor virtuale de pe server: /canal/<id>.
+            isVirtualChannel: ["1", "true", "yes", "da"].contains(
+                (attrs["amp-virtual"] ?? "")
+                    .trimmingCharacters(in: .whitespaces).lowercased())
+                || isVirtualChannelURL(url))
     }
 
     /// Separare Live / Filme / Seriale după grup, nume și extensie.
@@ -233,5 +243,58 @@ enum M3uParser {
             }
         }
         return nil
+    }
+}
+
+
+/// Logica pură pentru canalele virtuale 24/7 (testabilă unitar):
+/// recunoașterea URL-ului de canal și decizia la finalul episodului.
+enum VirtualChannelLogic {
+
+    /// Sub atâtea secunde redate, un „final” e suspect (buclă de eroare).
+    static let quickEndSeconds: Double = 60
+    /// Câte finaluri rapide consecutive tolerăm înainte de eroare.
+    static let maxQuickEnds = 3
+
+    enum EndAction: Equatable {
+        case reloadNextEpisode
+        case stop
+        case showError
+    }
+
+    /// URL de canal virtual 24/7: http(s) cu calea /canal/<id>.
+    static func isVirtualChannelURL(_ url: String) -> Bool {
+        guard let parsed = URL(string: url.trimmingCharacters(
+                in: .whitespaces)),
+              let scheme = parsed.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else { return false }
+        return parsed.path.range(
+            of: #"^/canal/[a-z0-9-]+(\.m3u8)?$"#,
+            options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    /// Decizia la finalul redării. Episodul normal reîncarcă URL-ul
+    /// canalului și serverul dă episodul următor; filmele și canalele
+    /// obișnuite se opresc ca înainte. Finalurile suspect de rapide
+    /// sunt numărate: după `maxQuickEnds` consecutive arătăm eroarea
+    /// cu Reîncearcă, nu învârtim la nesfârșit.
+    /// Întoarce acțiunea și noul contor de finaluri rapide.
+    static func endAction(isVirtualChannel: Bool,
+                          playedSeconds: Double,
+                          quickEndCount: Int) -> (EndAction, Int) {
+        guard isVirtualChannel else { return (.stop, 0) }
+        if playedSeconds >= quickEndSeconds {
+            return (.reloadNextEpisode, 0)
+        }
+        let next = quickEndCount + 1
+        return next > maxQuickEnds
+            ? (.showError, next)
+            : (.reloadNextEpisode, next)
+    }
+}
+
+extension M3uParser {
+    static func isVirtualChannelURL(_ url: String) -> Bool {
+        VirtualChannelLogic.isVirtualChannelURL(url)
     }
 }

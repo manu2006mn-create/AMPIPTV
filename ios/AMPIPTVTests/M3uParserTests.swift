@@ -128,4 +128,47 @@ final class M3uParserTests: XCTestCase {
                         userAgent: nil, referer: nil)
         XCTAssertEqual(a.favoriteKey, b.favoriteKey)
     }
+
+    // MARK: - Canale virtuale 24/7
+
+    func testVirtualChannelReloadsNextEpisodeAfterNormalEnd() {
+        let (action, count) = VirtualChannelLogic.endAction(
+            isVirtualChannel: true, playedSeconds: 25 * 60, quickEndCount: 2)
+        XCTAssertEqual(action, .reloadNextEpisode)
+        XCTAssertEqual(count, 0)
+    }
+
+    func testCatalogFilmDoesNotRestartItself() {
+        let (action, count) = VirtualChannelLogic.endAction(
+            isVirtualChannel: false, playedSeconds: 90 * 60, quickEndCount: 0)
+        XCTAssertEqual(action, .stop)
+        XCTAssertEqual(count, 0)
+    }
+
+    func testRepeatedQuickEndsStopTheLoopWithError() {
+        var count = 0
+        var action = VirtualChannelLogic.EndAction.reloadNextEpisode
+        for _ in 0...VirtualChannelLogic.maxQuickEnds {
+            (action, count) = VirtualChannelLogic.endAction(
+                isVirtualChannel: true, playedSeconds: 5, quickEndCount: count)
+        }
+        XCTAssertEqual(action, .showError)
+    }
+
+    func testParserRecognizesVirtualChannelByURLAndMarker() {
+        let content = """
+        #EXTM3U
+        #EXTINF:-1 tvg-id="simsala-grimm.ampiptv" group-title="Desene Animate",Simsala Grimm
+        https://exemplu.ro/canal/simsala-grimm?token=abc
+        #EXTINF:-1 amp-virtual="1" group-title="Desene Animate",Alt Canal
+        https://exemplu.ro/stream/alt
+        #EXTINF:-1 group-title="Filme",Herbie Fully Loaded (2005)
+        https://exemplu.ro/r2-video?key=Filme%2FHerbie.mp4
+        #EXTINF:-1 group-title="Romania",Canal Live
+        https://exemplu.ro/live.m3u8
+        """
+        let channels = M3uParser.parse(content)
+        XCTAssertEqual(channels.map(\.isVirtualChannel),
+                       [true, true, false, false])
+    }
 }

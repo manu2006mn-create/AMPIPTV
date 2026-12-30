@@ -82,6 +82,8 @@ final class PlaybackController: NSObject, ObservableObject {
     private var wantsPlay = false
     private var playGeneration = 0
     private var automaticRetryCount = 0
+    /// Finaluri suspect de rapide consecutive la canalul virtual curent.
+    private var virtualQuickEndCount = 0
     private var pendingSeekTarget: Double?
     private var seekInFlightTarget: Double?
     private var loadingTimeoutTask: Task<Void, Never>?
@@ -120,6 +122,9 @@ final class PlaybackController: NSObject, ObservableObject {
             wantsPlay = true
             resume()
             return false
+        }
+        if channel?.favoriteKey != newChannel.favoriteKey {
+            virtualQuickEndCount = 0
         }
         guard let url = URL(string: newChannel.url) else { return false }
         var headers: [String: String] = [:]
@@ -204,6 +209,7 @@ final class PlaybackController: NSObject, ObservableObject {
     func retryCurrent() {
         guard let channel else { return }
         automaticRetryCount = 0
+        virtualQuickEndCount = 0
         _ = play(channel, forceRestart: true)
     }
 
@@ -793,6 +799,40 @@ final class PlaybackController: NSObject, ObservableObject {
         }
     }
 
+    /// Final de redare. La canalele virtuale 24/7 (Simsala Grimm
+    /// & co.) reîncărcăm automat același URL de canal: serverul
+    /// redirecționează la episodul care rulează acum, deci trece
+    /// singur la episodul următor, inclusiv în PiP/fundal. Filmele
+    /// din catalog și canalele obișnuite se opresc la final, ca
+    /// înainte. Protecție anti-buclă în VirtualChannelLogic.
+    private func handlePlaybackEnded() {
+        guard let channel, wantsPlay else { return }
+        let played = player?.currentTime().seconds ?? currentTimeSeconds
+        let (action, nextCount) = VirtualChannelLogic.endAction(
+            isVirtualChannel: channel.isVirtualChannel,
+            playedSeconds: played.isFinite ? played : 0,
+            quickEndCount: virtualQuickEndCount)
+        virtualQuickEndCount = nextCount
+        switch action {
+        case .stop:
+            isPlaying = false
+            updateNowPlaying()
+        case .reloadNextEpisode:
+            automaticRetryCount = 0
+            _ = play(channel, forceRestart: true)
+        case .showError:
+            // Reîncărcările au eșuat repetat: eroare clară cu
+            // Reîncearcă, fără buclă infinită.
+            virtualQuickEndCount = 0
+            isLoadingStream = false
+            isPlaying = false
+            playbackErrorMessage =
+                "Canalul nu a trecut la episodul următor. " +
+                "Verifică internetul și apasă Reîncearcă."
+            updateNowPlaying()
+        }
+    }
+
     /// Eșec/timeout la pornire: o reîncercare automată cu item
     /// proaspăt, apoi eroare clară cu buton de reîncercare.
     private func handleStreamFailure(generation: Int) {
@@ -878,6 +918,16 @@ final class PlaybackController: NSObject, ObservableObject {
                 else { return }
                 self.isLoadingStream = true
                 self.recoverIfNeeded()
+            }
+        })
+        notificationTokens.append(center.addObserver(
+            forName: AVPlayerItem.didPlayToEndTimeNotification,
+            object: nil, queue: .main) { [weak self] note in
+            let item = note.object as? AVPlayerItem
+            Task { @MainActor in
+                guard let self, item === self.player?.currentItem
+                else { return }
+                self.handlePlaybackEnded()
             }
         })
         notificationTokens.append(center.addObserver(
