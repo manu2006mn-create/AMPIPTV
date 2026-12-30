@@ -535,7 +535,7 @@ final class PlaybackController: NSObject, ObservableObject {
     /// [0, durată]. La live nu e folosit (acolo anterior/următor =
     /// canalul anterior/următor din aceeași listă).
     /// Ținta unui salt relativ, limitată la [0, durată]. Pură, testată.
-    static func seekTarget(current: Double, by seconds: Double,
+    nonisolated static func seekTarget(current: Double, by seconds: Double,
                            duration: Double?) -> Double {
         var target = max(0, current + seconds)
         if let duration, duration.isFinite, duration > 0 {
