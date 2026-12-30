@@ -35,6 +35,18 @@ object ClassicLogic {
      * eroarea cu Reîncearcă, nu învârtim la nesfârșit.
      * Întoarce acțiunea și noul contor de finaluri rapide.
      */
+    private val virtualOffsetRegex = Regex("\"offsetSecunde\"\\s*:\\s*(\\d+)")
+
+    /**
+     * Secunda de pornire în fișier din răspunsul JSON al canalului
+     * virtual (intro sărit + offsetul curent din program), sau null
+     * dacă răspunsul nu e valid. Aplicația face seek aici, pentru că
+     * fragmentul #t din redirect nu e respectat de player.
+     */
+    fun virtualStartOffsetSeconds(json: String): Long? =
+        virtualOffsetRegex.find(json)?.groupValues?.get(1)?.toLongOrNull()
+            ?.coerceIn(0L, 86_400L)
+
     fun virtualEndAction(
         isVirtualChannel: Boolean,
         playedSeconds: Long,

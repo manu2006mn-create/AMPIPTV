@@ -275,4 +275,15 @@ class ClassicLogicTest {
         assertEquals(listOf(true, true, false, false),
             channels.map { it.isVirtualChannel })
     }
+
+    @Test
+    fun `offsetul de pornire virtual include intro-ul sarit`() {
+        // Simsala Grimm: episodul următor începe la 0:46.
+        assertEquals(46L, ClassicLogic.virtualStartOffsetSeconds(
+            """{"sarireIntroSecunde":46,"acum":{"offsetSecunde":46}}"""))
+        assertEquals(392L, ClassicLogic.virtualStartOffsetSeconds(
+            """{"acum":{"offsetSecunde": 392}}"""))
+        assertNull(ClassicLogic.virtualStartOffsetSeconds("{}"))
+        assertNull(ClassicLogic.virtualStartOffsetSeconds("nu e json"))
+    }
 }

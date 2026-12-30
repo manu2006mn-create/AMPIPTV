@@ -3035,6 +3035,50 @@ class MainActivity : AppCompatActivity() {
         playWhenReady: Boolean,
         subtitlesDisabled: Boolean = false
     ) {
+        // Canal virtual 24/7 la pornire/reîncărcare: cerem serverului
+        // secunda curentă din episod (intro sărit inclus, ex. Simsala
+        // Grimm începe episodul următor la 0:46) și facem seek acolo.
+        // Fragmentul #t din redirect nu e respectat de ExoPlayer.
+        if (channel.isVirtualChannel && startPositionMs == 0L) {
+            ensurePlayer()
+            schedulePlaybackTimeout()
+            setSpinnerVisible(true)
+            val generation = ++mediaLoadGeneration
+            io.execute {
+                val offsetSeconds = try {
+                    val separator = if (channel.url.contains('?')) "&" else "?"
+                    val json = java.net.URL(
+                        channel.url + separator + "format=json"
+                    ).openConnection().apply {
+                        connectTimeout = 5_000
+                        readTimeout = 5_000
+                    }.getInputStream().bufferedReader(Charsets.UTF_8)
+                        .use { it.readText() }
+                    ClassicLogic.virtualStartOffsetSeconds(json)
+                } catch (_: Exception) {
+                    null
+                }
+                main.post {
+                    if (generation != mediaLoadGeneration) return@post
+                    if (currentChannel() != channel) return@post
+                    loadChannelMediaAt(
+                        channel, (offsetSeconds ?: 0L) * 1000L,
+                        playWhenReady, subtitlesDisabled
+                    )
+                }
+            }
+            return
+        }
+        loadChannelMediaAt(channel, startPositionMs, playWhenReady,
+            subtitlesDisabled)
+    }
+
+    private fun loadChannelMediaAt(
+        channel: Channel,
+        startPositionMs: Long,
+        playWhenReady: Boolean,
+        subtitlesDisabled: Boolean = false
+    ) {
         ensurePlayer()
         schedulePlaybackTimeout()
         val subtitleUrl = channel.subtitleUrl
