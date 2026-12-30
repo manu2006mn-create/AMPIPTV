@@ -27,8 +27,12 @@ enum OrientationController {
             ?? UIApplication.shared.connectedScenes
                 .compactMap({ $0 as? UIWindowScene }).first
         else { return }
-        scene.windows.first?.rootViewController?
-            .setNeedsUpdateOfSupportedInterfaceOrientations()
+        for window in scene.windows {
+            window.rootViewController?
+                .setNeedsUpdateOfSupportedInterfaceOrientations()
+            window.rootViewController?.presentedViewController?
+                .setNeedsUpdateOfSupportedInterfaceOrientations()
+        }
         scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask))
     }
 }

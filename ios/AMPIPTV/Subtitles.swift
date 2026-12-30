@@ -140,6 +140,23 @@ enum SubtitleSync {
         min(maximumSeconds, max(minimumSeconds, seconds))
     }
 
+    /// „Mai devreme” CREȘTE offset-ul: 0 → +0,5 → … → +2,5 după
+    /// 5 apăsări, iar replica apare cu 2,5s mai devreme.
+    static func earlier(from current: Double) -> Double {
+        clamped(current + stepSeconds)
+    }
+
+    /// „Mai târziu” SCADE offset-ul spre negativ.
+    static func later(from current: Double) -> Double {
+        clamped(current - stepSeconds)
+    }
+
+    /// Valorile salvate de versiunea cu semnul inversat se migrează
+    /// o singură dată prin negare (ex. −3 salvat greșit → +3 dorit).
+    static func migratedFromInvertedSign(_ saved: Double) -> Double {
+        clamped(-saved)
+    }
+
     /// Eticheta reglajului, cu direcția clară pentru utilizator.
     static func label(for seconds: Double) -> String {
         let value = clamped(seconds)

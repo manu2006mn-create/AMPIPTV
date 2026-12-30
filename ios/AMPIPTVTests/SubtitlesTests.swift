@@ -45,6 +45,24 @@ final class SubtitlesTests: XCTestCase {
         XCTAssertEqual(SubtitleSync.label(for: -10), "−10 s (mai târziu)")
     }
 
+    func testEarlierButtonFiveTimesReachesPlusTwoPointFive() {
+        var offset = 0.0
+        for _ in 1...5 { offset = SubtitleSync.earlier(from: offset) }
+        XCTAssertEqual(offset, 2.5)
+        XCTAssertEqual(SubtitleSync.label(for: offset),
+                       "+2,5 s (mai devreme)")
+        // Replica 10–12s apare la 7,5s, cu 2,5s mai devreme.
+        XCTAssertEqual(
+            WebVttParser.text(at: 7.5, offsetSeconds: offset, in: cues),
+            "Salut, Herbie!")
+        var later = 0.0
+        for _ in 1...5 { later = SubtitleSync.later(from: later) }
+        XCTAssertEqual(later, -2.5)
+        // Migrarea valorii salvate cu semnul inversat.
+        XCTAssertEqual(SubtitleSync.migratedFromInvertedSign(-3), 3)
+        XCTAssertEqual(SubtitleSync.migratedFromInvertedSign(2.5), -2.5)
+    }
+
     func testOffsetStoredPerTitleWithDefaultZero() {
         let title = "Film test sincronizare \(UUID().uuidString)"
         let other = "Alt film test \(UUID().uuidString)"

@@ -177,6 +177,11 @@ publică `AMPIPTV.ipa` în release-ul `ios-test`, cu link direct.
 - Unele streamuri cu codecuri neacceptate de AVPlayer (de ex. anumite
   MKV/HEVC) pot să nu pornească pe iPhone, chiar dacă merg pe Android.
 
+- **Semn sincronizare corectat (1.2.6):** „mai devreme” crește
+  offset-ul (5 apăsări din 0 → +2,5s, replica apare mai devreme),
+  „mai târziu” îl scade; valorile salvate cu semnul inversat se
+  migrează o dată prin negare. Fullscreen: cover prezentat întâi,
+  rotația cerută din ecranul fullscreen, revenire portrait la ieșire.
 - **Player mai ușor (1.2.6):** butoane mari (gestul de atingere nu
   mai concurează cu ele), ±10s funcțional și la apăsări repetate
   (țintă acumulată, salt reținut până item-ul e pregătit, subtitrare

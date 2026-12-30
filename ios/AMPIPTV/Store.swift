@@ -224,8 +224,22 @@ final class Store {
     /// decalaj) dacă nu s-a reglat niciodată. Pozitiv = traducerea
     /// apare mai devreme, negativ = mai târziu.
     func subtitleOffsetSeconds(title: String) -> Double {
-        SubtitleSync.clamped(
-            defaults.double(forKey: Self.subtitleOffsetKey(title: title)))
+        let key = Self.subtitleOffsetKey(title: title)
+        if defaults.object(forKey: key) != nil {
+            return SubtitleSync.clamped(defaults.double(forKey: key))
+        }
+        // Migrare o singură dată din cheia veche, unde semnul era
+        // inversat în interfață: valoarea salvată se neagă, ca
+        // intenția utilizatorului („mai devreme”) să rămână.
+        let legacyKey = Self.legacySubtitleOffsetKey(title: title)
+        if defaults.object(forKey: legacyKey) != nil {
+            let migrated = SubtitleSync.migratedFromInvertedSign(
+                defaults.double(forKey: legacyKey))
+            defaults.set(migrated, forKey: key)
+            defaults.removeObject(forKey: legacyKey)
+            return migrated
+        }
+        return 0
     }
 
     func setSubtitleOffsetSeconds(_ seconds: Double, title: String) {
@@ -233,15 +247,21 @@ final class Store {
                      forKey: Self.subtitleOffsetKey(title: title))
     }
 
-    private static func subtitleOffsetKey(title: String) -> String {
-        // Hash stabil între lansări (djb2), după numele titlului.
-        // Aceeași cheie ca în 1.2.4: reglajele salvate se păstrează.
+    private static func subtitleOffsetHash(title: String) -> UInt64 {
         var hash: UInt64 = 5381
         for scalar in title.trimmingCharacters(in: .whitespaces)
             .lowercased().unicodeScalars {
             hash = hash &* 33 &+ UInt64(scalar.value)
         }
-        return "subtitle_offset_\(hash)"
+        return hash
+    }
+
+    private static func subtitleOffsetKey(title: String) -> String {
+        "subtitle_offset_v2_\(subtitleOffsetHash(title: title))"
+    }
+
+    private static func legacySubtitleOffsetKey(title: String) -> String {
+        "subtitle_offset_\(subtitleOffsetHash(title: title))"
     }
 
     // MARK: - Keychain

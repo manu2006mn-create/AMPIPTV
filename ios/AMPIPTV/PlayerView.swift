@@ -361,10 +361,19 @@ final class PlaybackController: NSObject, ObservableObject {
 
     /// Reglează sincronizarea traducerii în pași de 0,5s
     /// (interval −10s…+10s), memorat per titlu, aplicat imediat.
-    func adjustSubtitleOffset(by delta: Double) {
+    func adjustSubtitleEarlier() {
+        adjustSubtitleOffset(to: SubtitleSync.earlier(
+            from: subtitleOffsetSeconds))
+    }
+
+    func adjustSubtitleLater() {
+        adjustSubtitleOffset(to: SubtitleSync.later(
+            from: subtitleOffsetSeconds))
+    }
+
+    private func adjustSubtitleOffset(to newValue: Double) {
         guard hasExternalSubtitle, let channel else { return }
-        subtitleOffsetSeconds = SubtitleSync.clamped(
-            subtitleOffsetSeconds + delta)
+        subtitleOffsetSeconds = SubtitleSync.clamped(newValue)
         Store.shared.setSubtitleOffsetSeconds(subtitleOffsetSeconds,
                                               title: channel.name)
         if !externalSubtitleEnabled { selectExternalSubtitle() }
@@ -372,7 +381,7 @@ final class PlaybackController: NSObject, ObservableObject {
     }
 
     func resetSubtitleOffset() {
-        adjustSubtitleOffset(by: -subtitleOffsetSeconds)
+        adjustSubtitleOffset(to: 0)
     }
 
     /// Pregătește subtitrarea externă a canalului nou: pornește
@@ -1134,8 +1143,7 @@ struct PlayerView: View {
             hideOverlayTask?.cancel()
             hideOverlayTask = nil
         }
-        .fullScreenCover(isPresented: $isFullscreen,
-                         onDismiss: { OrientationController.request(.portrait) }) {
+        .fullScreenCover(isPresented: $isFullscreen) {
             FullscreenPlayerView(playback: playback, channel: channel,
                                  programmeText: overlayProgrammeText) {
                 isFullscreen = false
@@ -1626,8 +1634,10 @@ struct PlayerView: View {
     /// Dublu-tap sau butonul de fullscreen: rotire în landscape și
     /// prezentarea playerului pe tot ecranul, cu același AVPlayer.
     private func enterFullscreen() {
-        guard isCurrentPlayback else { return }
-        OrientationController.request(.landscape)
+        guard isCurrentPlayback, !isFullscreen else { return }
+        // Întâi prezentăm cover-ul, rotația o cere ecranul fullscreen
+        // în onAppear — invers, rotația în timpul prezentării făcea
+        // controalele să apară lateral și să revină instabil.
         isFullscreen = true
     }
 
@@ -1843,7 +1853,7 @@ struct SubtitleSyncSheet: View {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .stroke(Theme.silverBorder, lineWidth: 1))
             Button {
-                playback.adjustSubtitleOffset(by: SubtitleSync.stepSeconds)
+                playback.adjustSubtitleEarlier()
             } label: {
                 Text("◀ Traducere mai devreme (+0,5s)")
                     .font(.body.weight(.semibold))
@@ -1854,7 +1864,7 @@ struct SubtitleSyncSheet: View {
             .disabled(playback.subtitleOffsetSeconds
                       >= SubtitleSync.maximumSeconds)
             Button {
-                playback.adjustSubtitleOffset(by: -SubtitleSync.stepSeconds)
+                playback.adjustSubtitleLater()
             } label: {
                 Text("Traducere mai târziu (−0,5s) ▶")
                     .font(.body.weight(.semibold))
@@ -1953,10 +1963,14 @@ struct FullscreenPlayerView: View {
         }
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)
-        .onAppear { showControlsTemporarily() }
+        .onAppear {
+            OrientationController.request(.landscape)
+            showControlsTemporarily()
+        }
         .onDisappear {
             hideTask?.cancel()
             hideTask = nil
+            OrientationController.request(.portrait)
         }
         .confirmationDialog("Subtitrări", isPresented: $showSubtitlePicker,
                             titleVisibility: .visible) {
