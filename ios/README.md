@@ -177,6 +177,10 @@ publică `AMPIPTV.ipa` în release-ul `ios-test`, cu link direct.
 - Unele streamuri cu codecuri neacceptate de AVPlayer (de ex. anumite
   MKV/HEVC) pot să nu pornească pe iPhone, chiar dacă merg pe Android.
 
+- **Pornire mai rapidă (1.2.7):** `preferredForwardBufferDuration`
+  2s la canale live și 5s la filme/VOD (înainte 8s pentru tot);
+  pornirea imediată, PiP, fullscreen și subtitrările externe rămân
+  neschimbate. Structura meniului iOS nu se schimbă.
 - **Fullscreen ca inline (1.2.6):** controale mari centrate
   (−10s/pauză/+10s), subtitrări/sincronizare/PiP/ieșire jos-sus,
   straturile de text/gradient nu mai blochează atingerile.

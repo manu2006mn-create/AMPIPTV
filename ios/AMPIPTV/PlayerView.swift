@@ -135,7 +135,11 @@ final class PlaybackController: NSObject, ObservableObject {
                 ? nil
                 : ["AVURLAssetHTTPHeaderFieldsKey": headers])
         let item = AVPlayerItem(asset: asset)
-        item.preferredForwardBufferDuration = 8
+        // Pornire mai rapidă (1.2.7): buffer înainte mic la live (2s,
+        // înainte 8s pentru tot), 5s la filme/VOD pentru stabilitate.
+        // Pornirea imediată (playImmediately în resume()) rămâne.
+        item.preferredForwardBufferDuration =
+            newChannel.section == .live ? 2 : 5
         playGeneration += 1
         let generation = playGeneration
         wantsPlay = true
