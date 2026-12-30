@@ -1,7 +1,7 @@
 # AMPIPTV — aplicația nouă
 
 Aplicație IPTV pentru Android TV / Fire TV (și telefon/tabletă), în
-**varianta clasică Smart TV (1.2.6)**, modelul cerut de Manu din video:
+**varianta clasică Smart TV (1.2.7)**, modelul cerut de Manu din video:
 imaginea canalului e fullscreen în fundal tot timpul, fără ecran Acasă
 cu hero/carduri. Lista de canale, grupurile și setările sunt panouri
 semi-transparente închise peste imagine, în stânga. Branding propriu
@@ -37,11 +37,26 @@ Serverul Cloudflare existent nu a trebuit modificat: înregistrarea cu
 e-mail, panoul administratorului, starea de aprobare/abonament și lista
 pusă din panou existau deja și sunt refolosite ca atare.
 
-## Ce face aplicația (varianta clasică, 1.2.6)
+## Ce face aplicația (varianta clasică, 1.2.7)
 
 - **Pornire direct pe canal:** după activare pornește ultimul canal
   memorat, fullscreen; dacă nu există, se deschide lista de canale peste
   fundalul cu logo. Fără ecran Acasă.
+- **Meniu principal ROTUND (1.2.7):** ca în Smart IPTV clasic,
+  butoane rotunde în cerc în jurul logo-ului AMPIPTV, peste imaginea
+  care continuă să ruleze: Canale (sus), Grupuri, Ghid TV, Favorite,
+  Căutare (jos), Subtitrări, Audio, Setări. Se deschide din butonul
+  „◎ Meniu rotund” (bara de info / panouri), din „Meniu principal
+  (rotund)” din meniul canalului (apăsare lungă OK) sau cu tasta MENU
+  unde există. D-pad-ul mută selecția geometric, la butonul cel mai
+  apropiat în direcția apăsată (butonul selectat e mărit, cu contur
+  argintiu), OK deschide, Back închide fără să oprească redarea.
+  Meniul canalului de la apăsarea lungă pe OK rămâne neschimbat.
+- **Pornire mai rapidă a canalelor (1.2.7):** buffer de pornire mai
+  mic (implicit „Mediu”: 800ms pornire / 1500ms reluare, înainte
+  1500/3000ms; toate presetările reduse proporțional), timeout-uri
+  HTTP explicite (conectare 6s, citire 12s) și log cu timpul până la
+  prima imagine („Prima imagine după X ms”).
 - **Lista de canale:** panou semi-transparent închis peste imagine, în
   stânga (~jumătate de ecran), antet cu stea + grupul curent + ceas,
   rânduri numerotate continuu (număr, stea, nume, insignă HD/fHD/SD/4K

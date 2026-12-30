@@ -137,6 +137,14 @@ class ClassicLogicTest {
         assertTrue(ClassicLogic.BUFFER_PRESETS.all {
             it.minBufferMs <= it.maxBufferMs && it.playbackBufferMs > 0
         })
+        // Pornire rapidă (1.2.7): implicitul „Mediu” pornește la
+        // 800ms buffer și reia la 1500ms (înainte 1500/3000ms).
+        val mediu = ClassicLogic.bufferPreset(1)
+        assertEquals(800, mediu.playbackBufferMs)
+        assertEquals(1_500, mediu.rebufferMs)
+        assertTrue(ClassicLogic.BUFFER_PRESETS.all {
+            it.minBufferMs >= it.playbackBufferMs + it.rebufferMs
+        })
         assertEquals(0, ClassicLogic.cycleIndex(3, 1, 4))
         assertEquals(3, ClassicLogic.cycleIndex(0, -1, 4))
         assertEquals(

@@ -191,11 +191,15 @@ object ClassicLogic {
         val rebufferMs: Int
     )
 
+    // Buffer de pornire/reluare mic (1.2.7): imaginea apare repede,
+    // min/max rămân ca înainte pentru stabilitate după pornire.
+    // Implicitul e „Mediu”: pornire la 800ms buffer, reluare la 1500ms
+    // (înainte 1500/3000ms).
     val BUFFER_PRESETS = listOf(
-        BufferPreset("Mic (5s)", 5_000, 15_000, 1_000, 2_000),
-        BufferPreset("Mediu (15s)", 15_000, 30_000, 1_500, 3_000),
-        BufferPreset("Mare (30s)", 30_000, 60_000, 2_500, 5_000),
-        BufferPreset("Foarte mare (60s)", 60_000, 120_000, 4_000, 8_000)
+        BufferPreset("Mic (5s)", 5_000, 15_000, 500, 1_000),
+        BufferPreset("Mediu (15s)", 15_000, 30_000, 800, 1_500),
+        BufferPreset("Mare (30s)", 30_000, 60_000, 1_500, 3_000),
+        BufferPreset("Foarte mare (60s)", 60_000, 120_000, 2_500, 5_000)
     )
 
     fun bufferPreset(index: Int): BufferPreset =

@@ -1,5 +1,10 @@
 package com.ampiptv.app
 
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
+
 /**
  * Maparea telecomenzii reale a lui Manu (Thomson, poză 2026-12-30):
  * NU are taste colorate, NU are cifre, NU are MENU/CC. Are inel D-pad
@@ -28,7 +33,7 @@ object RemoteLogic {
         PLAY_PAUSE, KEY_F, KEY_A, KEY_C, OTHER
     }
 
-    enum class Overlay { NONE, CHANNELS, GROUPS, SETTINGS, SEARCH, PROGRAMME }
+    enum class Overlay { NONE, CHANNELS, GROUPS, SETTINGS, SEARCH, PROGRAMME, ROUND_MENU }
 
     enum class Action {
         NONE, OPEN_CHANNELS, CONFIRM, BACK,
@@ -37,6 +42,7 @@ object RemoteLogic {
         OPEN_GROUPS, OPEN_PROGRAMME, OPEN_SETTINGS, OPEN_MENU,
         OPEN_SEARCH, SHOW_INFO, TOGGLE_FAVORITE, TOGGLE_SORT_AZ,
         SUBTITLES, AUDIO, PLAY_PAUSE, SEEK_BACK, SEEK_FORWARD,
+        ROUND_MOVE_UP, ROUND_MOVE_DOWN, ROUND_MOVE_LEFT, ROUND_MOVE_RIGHT,
         PROGRAMME_DAY_PREVIOUS, PROGRAMME_DAY_NEXT,
         PROGRAMME_SCROLL_UP, PROGRAMME_SCROLL_DOWN,
         SETTING_PREVIOUS, SETTING_NEXT,
@@ -55,7 +61,7 @@ object RemoteLogic {
     /** Indiciile afișate pe ecran: doar butoane care există pe Thomson. */
     val THOMSON_HINTS = listOf(
         "OK Listă",
-        "Ține OK apăsat: Meniu",
+        "Ține OK apăsat: Meniu canal",
         "TV Grupuri",
         "⚙ Setări",
         "CH Canal"
@@ -77,8 +83,84 @@ object RemoteLogic {
     fun longPressOkOpensMenu(ctx: Context): Boolean = when (ctx.overlay) {
         Overlay.NONE, Overlay.CHANNELS -> true
         Overlay.SEARCH -> !ctx.searchInputFocused
+        // În meniul rotund OK e confirmare simplă, fără apăsare lungă.
+        Overlay.ROUND_MENU -> false
         else -> false
     }
+
+    // ---------- meniul principal ROTUND (clasic Smart IPTV) ----------
+
+    /** Direcția D-pad pe cercul meniului rotund. */
+    enum class CircleDirection { UP, DOWN, LEFT, RIGHT }
+
+    /** Poziție pe cercul unitate (x dreapta, y jos, ca pe ecran). */
+    data class CirclePoint(val x: Double, val y: Double)
+
+    /**
+     * Pozițiile butoanelor pe cerc, în sensul acelor de ceasornic,
+     * începând de sus (primul buton e sus, ca în meniul clasic rotund).
+     */
+    fun circlePositions(count: Int): List<CirclePoint> {
+        if (count <= 0) return emptyList()
+        return (0 until count).map { index ->
+            val angle = -PI / 2 + index * 2 * PI / count
+            CirclePoint(cos(angle), sin(angle))
+        }
+    }
+
+    /**
+     * Navigare geometrică pe cerc: din butonul curent, direcția D-pad
+     * mută selecția la butonul CEL MAI APROPIAT aflat în direcția aceea
+     * (proiecție pozitivă pe direcție, distanță euclidiană minimă).
+     * La egalitate preferăm proiecția mai mare, apoi partea de sus/dreapta
+     * (determinist). Dacă nu există niciun buton în direcția aceea
+     * (ex. Sus din butonul de sus), selecția rămâne pe loc.
+     */
+    fun nextOnCircle(
+        current: Int,
+        direction: CircleDirection,
+        positions: List<CirclePoint>
+    ): Int {
+        if (current !in positions.indices) return current
+        val (dx, dy) = when (direction) {
+            CircleDirection.UP -> 0.0 to -1.0
+            CircleDirection.DOWN -> 0.0 to 1.0
+            CircleDirection.LEFT -> -1.0 to 0.0
+            CircleDirection.RIGHT -> 1.0 to 0.0
+        }
+        val from = positions[current]
+        var best = current
+        var bestDistance = Double.MAX_VALUE
+        var bestProjection = -1.0
+        var bestTieBreak = Double.NEGATIVE_INFINITY
+        for ((index, point) in positions.withIndex()) {
+            if (index == current) continue
+            val vx = point.x - from.x
+            val vy = point.y - from.y
+            val projection = vx * dx + vy * dy
+            if (projection <= 1e-9) continue
+            val distance = hypot(vx, vy)
+            // La egalitate: mișcările verticale preferă dreapta,
+            // cele orizontale preferă susul.
+            val tieBreak = if (dx == 0.0) point.x else -point.y
+            val better = distance < bestDistance - 1e-9 ||
+                (kotlin.math.abs(distance - bestDistance) <= 1e-9 &&
+                    (projection > bestProjection + 1e-9 ||
+                        (kotlin.math.abs(projection - bestProjection) <= 1e-9 &&
+                            tieBreak > bestTieBreak)))
+            if (better) {
+                best = index
+                bestDistance = distance
+                bestProjection = projection
+                bestTieBreak = tieBreak
+            }
+        }
+        return best
+    }
+
+    /** Ca mai sus, pentru [count] butoane dispuse cu [circlePositions]. */
+    fun nextOnCircle(current: Int, direction: CircleDirection, count: Int): Int =
+        nextOnCircle(current, direction, circlePositions(count))
 
     fun actionFor(key: RemoteKey, ctx: Context): Action {
         // Taste valabile oriunde, inclusiv cu panou deschis.
@@ -149,6 +231,14 @@ object RemoteLogic {
                 RemoteKey.DPAD_UP -> Action.PROGRAMME_SCROLL_UP
                 RemoteKey.DPAD_DOWN -> Action.PROGRAMME_SCROLL_DOWN
                 RemoteKey.OK -> Action.OPEN_CHANNELS
+                else -> Action.NONE
+            }
+            Overlay.ROUND_MENU -> when (key) {
+                RemoteKey.DPAD_UP -> Action.ROUND_MOVE_UP
+                RemoteKey.DPAD_DOWN -> Action.ROUND_MOVE_DOWN
+                RemoteKey.DPAD_LEFT -> Action.ROUND_MOVE_LEFT
+                RemoteKey.DPAD_RIGHT -> Action.ROUND_MOVE_RIGHT
+                RemoteKey.OK -> Action.CONFIRM
                 else -> Action.NONE
             }
             Overlay.NONE -> when (key) {
