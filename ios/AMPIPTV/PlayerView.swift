@@ -204,7 +204,69 @@ final class PlaybackController: NSObject, ObservableObject {
     }
 
     func togglePlayPause() {
-        if isPlaying { pause() } else { resume() }
+        if playbackErrorMessage != nil || isPlayerDead {
+            retryCurrent()
+        } else if isPlaying {
+            pause()
+        } else {
+            resume()
+        }
+    }
+
+    /// Player într-o stare moartă: fără item, item picat sau eroare
+    /// afișată — reluarea simplă nu-l mai trezește, trebuie item nou.
+    var isPlayerDead: Bool {
+        guard channel != nil else { return false }
+        guard let item = player?.currentItem else { return true }
+        return item.status == .failed || playbackErrorMessage != nil
+    }
+
+    /// Recuperare la revenirea în prim-plan / PiP / mini-player:
+    /// reatașează imaginea, reactivează sesiunea audio și, dacă
+    /// playerul e mort sau blocat, reîncarcă item-ul păstrând timpul.
+    func recoverIfNeeded() {
+        guard let channel else { return }
+        configureAudioSession(activate: wantsPlay || isPlaying)
+        if !isPictureInPictureActive { attachLayers() }
+        refreshPictureInPicture()
+        if isPlayerDead {
+            let resumeAt = currentTimeSeconds
+            automaticRetryCount = 0
+            _ = play(channel, forceRestart: true)
+            if channel.section != .live, resumeAt > 1 {
+                pendingSeekTarget = resumeAt
+            }
+            return
+        }
+        if wantsPlay || isPlaying {
+            wantsPlay = true
+            if player?.timeControlStatus == .paused {
+                resume()
+            }
+            // Dacă rămâne în așteptare fără progres, reîncărcăm o dată.
+            let generation = playGeneration
+            let startTime = player?.currentTime().seconds ?? 0
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                guard let self, generation == self.playGeneration,
+                      self.wantsPlay,
+                      UIApplication.shared.applicationState == .active,
+                      let player = self.player else { return }
+                let now = player.currentTime().seconds
+                let stalled = player.timeControlStatus
+                    == .waitingToPlayAtSpecifiedRate
+                    && abs(now - startTime) < 0.25
+                if stalled || self.isPlayerDead {
+                    let resumeAt = self.currentTimeSeconds
+                    self.automaticRetryCount = 0
+                    _ = self.play(channel, forceRestart: true)
+                    if channel.section != .live, resumeAt > 1 {
+                        self.pendingSeekTarget = resumeAt
+                    }
+                }
+            }
+        }
+        updateNowPlaying()
     }
 
     func stop() {
@@ -798,6 +860,32 @@ final class PlaybackController: NSObject, ObservableObject {
             object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.appWillEnterForeground() }
         })
+        notificationTokens.append(center.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.recoverIfNeeded() }
+        })
+        notificationTokens.append(center.addObserver(
+            forName: AVPlayerItem.playbackStalledNotification,
+            object: nil, queue: .main) { [weak self] note in
+            let item = note.object as? AVPlayerItem
+            Task { @MainActor in
+                guard let self, item === self.player?.currentItem
+                else { return }
+                self.isLoadingStream = true
+                self.recoverIfNeeded()
+            }
+        })
+        notificationTokens.append(center.addObserver(
+            forName: AVPlayerItem.failedToPlayToEndTimeNotification,
+            object: nil, queue: .main) { [weak self] note in
+            let item = note.object as? AVPlayerItem
+            Task { @MainActor in
+                guard let self, item === self.player?.currentItem
+                else { return }
+                self.handleStreamFailure(generation: self.playGeneration)
+            }
+        })
     }
 
     private func handleInterruption(_ info: [AnyHashable: Any]?) {
@@ -843,12 +931,7 @@ final class PlaybackController: NSObject, ObservableObject {
     private func appWillEnterForeground() {
         backgroundFallbackTask?.cancel()
         backgroundFallbackTask = nil
-        guard channel != nil else { return }
-        if !isPictureInPictureActive {
-            attachLayers()
-            refreshPictureInPicture()
-        }
-        updateNowPlaying()
+        recoverIfNeeded()
     }
 
     // MARK: - Ecran de blocare / centru de control
@@ -1123,7 +1206,11 @@ struct PlayerView: View {
                         channelHeader
                         programmeLine
                         actionBar
-                        programSection
+                        // Filmele din catalog nu au ghid TV: fără
+                        // secțiune Program/„Program indisponibil”.
+                        if isLive {
+                            programSection
+                        }
                     }
                     .padding(.horizontal, 16)
                 }
@@ -1395,19 +1482,33 @@ struct PlayerView: View {
                         .font(.subheadline)
                         .foregroundStyle(Theme.textPrimary)
                         .multilineTextAlignment(.center)
-                    Button {
-                        playback.retryCurrent()
-                        showOverlayTemporarily()
-                    } label: {
-                        Text("Reîncearcă")
-                            .font(.headline)
-                            .foregroundStyle(Theme.onAccent)
-                            .padding(.horizontal, 28)
-                            .frame(height: 52)
-                            .background(Capsule()
-                                .fill(Theme.accentGradient))
+                    HStack(spacing: 12) {
+                        Button {
+                            playback.retryCurrent()
+                            showOverlayTemporarily()
+                        } label: {
+                            Text("Reîncearcă")
+                                .font(.headline)
+                                .foregroundStyle(Theme.onAccent)
+                                .padding(.horizontal, 28)
+                                .frame(height: 52)
+                                .background(Capsule()
+                                    .fill(Theme.accentGradient))
+                        }
+                        .buttonStyle(.plain)
+                        Button {
+                            dismiss()
+                        } label: {
+                            Text("Înapoi")
+                                .font(.headline)
+                                .foregroundStyle(Theme.textPrimary)
+                                .padding(.horizontal, 20)
+                                .frame(height: 52)
+                                .background(Capsule()
+                                    .fill(Color.white.opacity(0.16)))
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
                 .padding(18)
                 .background(RoundedRectangle(cornerRadius: 18)
