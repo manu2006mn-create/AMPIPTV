@@ -1,0 +1,163 @@
+package com.ampiptv.app
+
+/**
+ * Maparea telecomenzii reale a lui Manu (Thomson, poză 2026-12-30):
+ * NU are taste colorate, NU are cifre, NU are MENU/CC. Are inel D-pad
+ * cu OK central, Back, Home, buton TV, rotiță de setări (gear),
+ * VOL +/−, mute și CH sus/jos.
+ *
+ * Logică pură, testabilă unitar: MainActivity traduce keycode-urile
+ * Android (`KeyEvent.KEYCODE_*`) în [RemoteKey], iar aici decidem
+ * acțiunea după panoul deschis. Telecomenzile altor clienți, cu taste
+ * colorate/cifre/MENU/CC, continuă să meargă ca echivalente, dar
+ * indiciile de pe ecran sunt pentru telecomanda Thomson.
+ */
+object RemoteLogic {
+
+    /** Tastă logică, tradusă în MainActivity din keycode-uri Android. */
+    enum class RemoteKey {
+        DPAD_UP, DPAD_DOWN, DPAD_LEFT, DPAD_RIGHT, OK, BACK,
+        CHANNEL_UP, CHANNEL_DOWN,
+        /** Butonul TV / ghid de pe telecomandă. */
+        TV_GUIDE,
+        /** Rotița de setări (gear), dacă sistemul o livrează aplicației. */
+        SETTINGS,
+        MENU, SEARCH, INFO, BOOKMARK, CAPTIONS, AUDIO_TRACK,
+        PROG_RED, PROG_GREEN, PROG_YELLOW, PROG_BLUE,
+        PAGE_UP, PAGE_DOWN, MEDIA_REWIND, MEDIA_FAST_FORWARD,
+        PLAY_PAUSE, KEY_F, KEY_A, KEY_C, OTHER
+    }
+
+    enum class Overlay { NONE, CHANNELS, GROUPS, SETTINGS, SEARCH, PROGRAMME }
+
+    enum class Action {
+        NONE, OPEN_CHANNELS, CONFIRM, BACK,
+        NAV_UP, NAV_DOWN, PAGE_PREVIOUS, PAGE_NEXT,
+        CHANNEL_NEXT, CHANNEL_PREVIOUS,
+        OPEN_GROUPS, OPEN_PROGRAMME, OPEN_SETTINGS, OPEN_MENU,
+        OPEN_SEARCH, SHOW_INFO, TOGGLE_FAVORITE, TOGGLE_SORT_AZ,
+        SUBTITLES, AUDIO, PLAY_PAUSE, SEEK_BACK, SEEK_FORWARD,
+        PROGRAMME_DAY_PREVIOUS, PROGRAMME_DAY_NEXT,
+        PROGRAMME_SCROLL_UP, PROGRAMME_SCROLL_DOWN,
+        SETTING_PREVIOUS, SETTING_NEXT
+    }
+
+    data class Context(
+        val overlay: Overlay,
+        val isLive: Boolean,
+        val hasChannel: Boolean,
+        val searchInputFocused: Boolean = false
+    )
+
+    /** Indiciile afișate pe ecran: doar butoane care există pe Thomson. */
+    val THOMSON_HINTS = listOf(
+        "OK Listă",
+        "Ține OK apăsat: Meniu",
+        "TV Grupuri",
+        "⚙ Setări",
+        "CH Canal"
+    )
+
+    /** CH▲ = canalul următor (+1), CH▼ = canalul anterior (−1). */
+    fun channelDelta(key: RemoteKey): Int = when (key) {
+        RemoteKey.CHANNEL_UP -> 1
+        RemoteKey.CHANNEL_DOWN -> -1
+        else -> 0
+    }
+
+    /**
+     * Apăsarea lungă pe OK deschide meniul de acțiuni al canalului
+     * (Favorite, Program, Info, A-Z, Căutare, Subtitrări, Sincronizare)
+     * acolo unde există un canal selectat/redat. În Setări/Grupuri OK
+     * rămâne confirmare simplă, fără întârziere.
+     */
+    fun longPressOkOpensMenu(ctx: Context): Boolean = when (ctx.overlay) {
+        Overlay.NONE, Overlay.CHANNELS -> true
+        Overlay.SEARCH -> !ctx.searchInputFocused
+        else -> false
+    }
+
+    fun actionFor(key: RemoteKey, ctx: Context): Action {
+        // Taste valabile oriunde, inclusiv cu panou deschis.
+        when (key) {
+            RemoteKey.BACK -> return Action.BACK
+            // CH schimbă canalul oriunde, fără să închidă panoul.
+            RemoteKey.CHANNEL_UP -> return Action.CHANNEL_NEXT
+            RemoteKey.CHANNEL_DOWN -> return Action.CHANNEL_PREVIOUS
+            // Butonul TV/ghid deschide Grupuri (alegere coerentă cu
+            // indiciul de pe ecran); Programul EPG e în meniul lung OK.
+            RemoteKey.TV_GUIDE -> return Action.OPEN_GROUPS
+            RemoteKey.SETTINGS -> return Action.OPEN_SETTINGS
+            RemoteKey.MENU -> return Action.OPEN_MENU
+            RemoteKey.SEARCH -> return Action.OPEN_SEARCH
+            // Echivalente pentru telecomenzi cu taste colorate (alți clienți).
+            RemoteKey.PROG_RED, RemoteKey.INFO -> return Action.SHOW_INFO
+            RemoteKey.PROG_YELLOW, RemoteKey.BOOKMARK ->
+                return Action.TOGGLE_FAVORITE
+            RemoteKey.PROG_GREEN -> return Action.OPEN_PROGRAMME
+            RemoteKey.PROG_BLUE -> return Action.OPEN_GROUPS
+            RemoteKey.CAPTIONS -> return Action.SUBTITLES
+            RemoteKey.AUDIO_TRACK -> return Action.AUDIO
+            RemoteKey.PLAY_PAUSE ->
+                return if (ctx.hasChannel) Action.PLAY_PAUSE else Action.NONE
+            RemoteKey.KEY_F ->
+                return if (ctx.searchInputFocused) Action.NONE
+                else Action.TOGGLE_FAVORITE
+            RemoteKey.KEY_C ->
+                return if (ctx.searchInputFocused) Action.NONE
+                else Action.SUBTITLES
+            else -> Unit
+        }
+
+        return when (ctx.overlay) {
+            Overlay.CHANNELS, Overlay.GROUPS, Overlay.SETTINGS -> when (key) {
+                RemoteKey.DPAD_UP -> Action.NAV_UP
+                RemoteKey.DPAD_DOWN -> Action.NAV_DOWN
+                RemoteKey.DPAD_LEFT, RemoteKey.PAGE_UP ->
+                    if (ctx.overlay == Overlay.SETTINGS &&
+                        key == RemoteKey.DPAD_LEFT
+                    ) Action.SETTING_PREVIOUS else Action.PAGE_PREVIOUS
+                RemoteKey.DPAD_RIGHT, RemoteKey.PAGE_DOWN ->
+                    if (ctx.overlay == Overlay.SETTINGS &&
+                        key == RemoteKey.DPAD_RIGHT
+                    ) Action.SETTING_NEXT else Action.PAGE_NEXT
+                RemoteKey.OK -> Action.CONFIRM
+                RemoteKey.KEY_A ->
+                    if (ctx.overlay == Overlay.CHANNELS) Action.TOGGLE_SORT_AZ
+                    else Action.NONE
+                else -> Action.NONE
+            }
+            Overlay.SEARCH -> when (key) {
+                RemoteKey.DPAD_UP, RemoteKey.DPAD_DOWN,
+                RemoteKey.PAGE_UP, RemoteKey.PAGE_DOWN, RemoteKey.OK ->
+                    Action.CONFIRM // navigarea fină rămâne în MainActivity
+                else -> Action.NONE
+            }
+            Overlay.PROGRAMME -> when (key) {
+                RemoteKey.DPAD_LEFT -> Action.PROGRAMME_DAY_PREVIOUS
+                RemoteKey.DPAD_RIGHT -> Action.PROGRAMME_DAY_NEXT
+                RemoteKey.DPAD_UP -> Action.PROGRAMME_SCROLL_UP
+                RemoteKey.DPAD_DOWN -> Action.PROGRAMME_SCROLL_DOWN
+                RemoteKey.OK -> Action.OPEN_CHANNELS
+                else -> Action.NONE
+            }
+            Overlay.NONE -> when (key) {
+                // Sus/Jos în imagine: canal anterior/următor (clasic).
+                RemoteKey.DPAD_UP -> Action.CHANNEL_PREVIOUS
+                RemoteKey.DPAD_DOWN -> Action.CHANNEL_NEXT
+                RemoteKey.DPAD_LEFT ->
+                    if (!ctx.isLive && ctx.hasChannel) Action.SEEK_BACK
+                    else Action.OPEN_CHANNELS
+                RemoteKey.DPAD_RIGHT ->
+                    if (!ctx.isLive && ctx.hasChannel) Action.SEEK_FORWARD
+                    else Action.OPEN_PROGRAMME
+                RemoteKey.OK -> Action.OPEN_CHANNELS
+                RemoteKey.MEDIA_REWIND ->
+                    if (!ctx.isLive) Action.SEEK_BACK else Action.NONE
+                RemoteKey.MEDIA_FAST_FORWARD ->
+                    if (!ctx.isLive) Action.SEEK_FORWARD else Action.NONE
+                else -> Action.NONE
+            }
+        }
+    }
+}

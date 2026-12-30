@@ -1,7 +1,7 @@
 # AMPIPTV — aplicația nouă
 
 Aplicație IPTV pentru Android TV / Fire TV (și telefon/tabletă), în
-**varianta clasică Smart TV (1.2.5)**, modelul cerut de Manu din video:
+**varianta clasică Smart TV (1.2.6)**, modelul cerut de Manu din video:
 imaginea canalului e fullscreen în fundal tot timpul, fără ecran Acasă
 cu hero/carduri. Lista de canale, grupurile și setările sunt panouri
 semi-transparente închise peste imagine, în stânga. Branding propriu
@@ -37,7 +37,7 @@ Serverul Cloudflare existent nu a trebuit modificat: înregistrarea cu
 e-mail, panoul administratorului, starea de aprobare/abonament și lista
 pusă din panou existau deja și sunt refolosite ca atare.
 
-## Ce face aplicația (varianta clasică, 1.2.5)
+## Ce face aplicația (varianta clasică, 1.2.6)
 
 - **Pornire direct pe canal:** după activare pornește ultimul canal
   memorat, fullscreen; dacă nu există, se deschide lista de canale peste
@@ -49,8 +49,10 @@ pusă din panou existau deja și sunt refolosite ca atare.
   dreapta numelui, selectat marcat cu linii albastre sus/jos, ~15
   vizibile. Subsecțiunile reale din listă (ex. grupuri „România -
   Sport”) apar ca rânduri-antet în listă (Generale, Sport, Documentare,
-  Copii, Muzică, Regionale…), fără date inventate. Jos: indicii taste
-  colorate Info / Favorite / EPG / A-Z / Grupuri.
+  Copii, Muzică, Regionale…), fără date inventate. Jos: butoane
+  vizibile Meniu / TV Grupuri / ⚙ Setări / Căutare + indicii Thomson
+  (OK listă, ține OK apăsat = meniu canal, Back închide, ◀ ▶ pagină,
+  CH▲▼ canal), fără taste colorate/cifre.
 - **Grupuri:** panou semi-transparent, grupuri numerotate cu stea și
   „N canale” în dreapta, selectat cu linii albastre, în ordinea din
   lista din panou: țări (România, Germania, USA… cu sute/mii de canale),
@@ -64,7 +66,7 @@ pusă din panou existau deja și sunt refolosite ca atare.
   în fundal; listele sunt RecyclerView virtualizate cu bind ieftin
   (fără logo-uri în rânduri), selecția e un index (nu focus per rând),
   derulare rapidă, salt pe pagini (◀ ▶ / PgUp / PgDn), salt la număr de
-  canal din cifrele telecomenzii (cu timeout), căutare în fundal cu
+  canal din meniu cu tastatura pe ecran, căutare în fundal cu
   debounce și fără diacritice, sortare A-Z. EPG-ul are cache de
   potrivire încălzit în fundal + căutare binară, deci navigarea nu e
   încetinită de ghid.
@@ -72,15 +74,25 @@ pusă din panou existau deja și sunt refolosite ca atare.
   stea) și programul EPG, ceas sus-stânga, spinner centrat la încărcare;
   overlay-ul compact translucid dispare singur după ~4 secunde. Redarea
   continuă în fundal sub toate panourile (fără mini-player).
-- **Taste:** OK/Stânga/buton listă = lista de canale; Sus/Jos în listă =
-  navigare, în imagine = canal anterior/următor; ◀ ▶ / PgUp/PgDn =
-  pagină; OK pe canal = comută + închide; Back = închide panoul fără
-  oprirea redării (în imagine, dialog de ieșire). Roșu/Info =
-  informații; galben/F = favorite; verde/Ghid = Program EPG; albastru =
-  Grupuri; A-Z = sortare alfabetică; Căutare = căutare; MENU = program,
-  subtitrări, audio, sincronizare traducere, favorite, căutare, setări;
-  CC (sau C) = subtitrări; Play/Pauză = pauză/reluare; la filme
-  Stânga/Dreapta = -10s/+10s.
+- **Taste (telecomanda reală Thomson a lui Manu, fără taste colorate,
+  cifre, MENU sau CC):** OK (central) = lista de canale / redă canalul
+  selectat; **apăsare lungă pe OK pe un canal = meniu de acțiuni**
+  navigabil cu D-pad (Favorite, Program EPG, Info, Grupuri, A-Z,
+  Căutare, salt la număr cu tastatura pe ecran, Subtitrări,
+  Sincronizare traducere, Audio, Setări). Back = închide panoul fără
+  oprirea redării (în imagine, dialog de ieșire). Sus/Jos în listă =
+  navigare, în imagine = canal anterior/următor; ◀ ▶ în listă =
+  pagină întreagă, la filme = −10s/+10s. **CH▲/CH▼ = canalul
+  următor/anterior oriunde**, fără să închidă panoul. **Butonul TV =
+  Grupuri** (GUIDE/TV/TV_CONTENTS_MENU, cum îl livrează firmware-ul).
+  **Rotița ⚙ = Setări clasice** dacă sistemul o livrează aplicației
+  (KEYCODE_SETTINGS); altfel Setările sunt în meniul de la apăsarea
+  lungă pe OK. Căutarea și saltul la număr folosesc tastatura pe
+  ecran, din meniu. Telecomenzile altor clienți cu taste
+  colorate/cifre/MENU/CC rămân echivalente (roșu Info, galben
+  Favorite, verde Program, albastru Grupuri, cifre = salt la număr),
+  dar indiciile de pe ecran sunt pentru Thomson. Maparea e în
+  `RemoteLogic.kt`, testată unitar (`RemoteLogicTest`).
 - **Setări clasice, doar reale:** panou semi-transparent peste imagine,
   etichetă stânga / valoare dreapta cu ◀ ▶, selectat cu linii albastre:
   mărime buffer aplicată real în Media3 (DefaultLoadControl:
@@ -101,11 +113,11 @@ pusă din panou existau deja și sunt refolosite ca atare.
   arată zilele (Ieri/Azi/Mâine/+2) cu carduri pe ore, programul curent
   marcat „ACUM”.
 - **Subtitrări:** filmele din catalog cu subtitrare externă în playlist
-  pornesc cu traducerea română („Română” în meniul CC, oprită din „Fără
+  pornesc cu traducerea română („Română” în meniul Subtitrări, oprită din „Fără
   subtitrare”). **Sincronizare traducere:** mai devreme +0,5s / mai
   târziu −0,5s, interval −10s…+10s, resetare, memorat per titlu (timpii
   WebVTT sunt deplasați și fișierul e servit local, Media3 neavând
-  offset direct). Disponibilă din MENU și din Setări.
+  offset direct). Disponibilă din meniul de la apăsarea lungă pe OK și din Setări.
 - **Actualizare din aplicație:** verificare tăcută la pornire și manuală
   din Setări („Verifică actualizări”), dialog fără forțare (amânarea
   ține 24h), descărcare `AMPIPTV-universal.apk` din release-ul

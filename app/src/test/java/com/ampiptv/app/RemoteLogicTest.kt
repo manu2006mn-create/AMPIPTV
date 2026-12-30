@@ -1,0 +1,175 @@
+package com.ampiptv.app
+
+import com.ampiptv.app.RemoteLogic.Action
+import com.ampiptv.app.RemoteLogic.Context
+import com.ampiptv.app.RemoteLogic.Overlay
+import com.ampiptv.app.RemoteLogic.RemoteKey
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Telecomanda reală Thomson a lui Manu: fără colorate, cifre, MENU/CC. */
+class RemoteLogicTest {
+
+    private fun ctx(
+        overlay: Overlay = Overlay.NONE,
+        isLive: Boolean = true,
+        hasChannel: Boolean = true,
+        searchInputFocused: Boolean = false
+    ) = Context(overlay, isLive, hasChannel, searchInputFocused)
+
+    @Test
+    fun `indiciile sunt doar butoane existente pe Thomson`() {
+        val hints = RemoteLogic.THOMSON_HINTS.joinToString(" ").lowercase()
+        assertTrue(hints.contains("ok"))
+        assertTrue(hints.contains("tv"))
+        assertTrue(hints.contains("ch"))
+        // Fără taste inexistente pe telecomanda lui.
+        for (absent in listOf("roșu", "galben", "verde", "albastru", "cifre", "menu", "cc")) {
+            assertFalse("indiciu greșit: $absent", hints.contains(absent))
+        }
+    }
+
+    @Test
+    fun `CH schimba canalul oriunde, sus urmator jos anterior`() {
+        for (overlay in Overlay.values()) {
+            assertEquals(
+                Action.CHANNEL_NEXT,
+                RemoteLogic.actionFor(RemoteKey.CHANNEL_UP, ctx(overlay))
+            )
+            assertEquals(
+                Action.CHANNEL_PREVIOUS,
+                RemoteLogic.actionFor(RemoteKey.CHANNEL_DOWN, ctx(overlay))
+            )
+        }
+        assertEquals(1, RemoteLogic.channelDelta(RemoteKey.CHANNEL_UP))
+        assertEquals(-1, RemoteLogic.channelDelta(RemoteKey.CHANNEL_DOWN))
+    }
+
+    @Test
+    fun `butonul TV deschide grupuri, gear setari, back inchide`() {
+        for (overlay in Overlay.values()) {
+            assertEquals(
+                Action.OPEN_GROUPS,
+                RemoteLogic.actionFor(RemoteKey.TV_GUIDE, ctx(overlay))
+            )
+            assertEquals(
+                Action.OPEN_SETTINGS,
+                RemoteLogic.actionFor(RemoteKey.SETTINGS, ctx(overlay))
+            )
+            assertEquals(
+                Action.BACK,
+                RemoteLogic.actionFor(RemoteKey.BACK, ctx(overlay))
+            )
+        }
+    }
+
+    @Test
+    fun `OK deschide lista in imagine si confirma in panouri`() {
+        assertEquals(
+            Action.OPEN_CHANNELS,
+            RemoteLogic.actionFor(RemoteKey.OK, ctx(Overlay.NONE))
+        )
+        assertEquals(
+            Action.CONFIRM,
+            RemoteLogic.actionFor(RemoteKey.OK, ctx(Overlay.CHANNELS))
+        )
+        assertEquals(
+            Action.CONFIRM,
+            RemoteLogic.actionFor(RemoteKey.OK, ctx(Overlay.GROUPS))
+        )
+    }
+
+    @Test
+    fun `apasare lunga OK deschide meniul canalului unde are sens`() {
+        assertTrue(RemoteLogic.longPressOkOpensMenu(ctx(Overlay.NONE)))
+        assertTrue(RemoteLogic.longPressOkOpensMenu(ctx(Overlay.CHANNELS)))
+        assertTrue(RemoteLogic.longPressOkOpensMenu(ctx(Overlay.SEARCH)))
+        assertFalse(
+            RemoteLogic.longPressOkOpensMenu(
+                ctx(Overlay.SEARCH, searchInputFocused = true)
+            )
+        )
+        assertFalse(RemoteLogic.longPressOkOpensMenu(ctx(Overlay.SETTINGS)))
+        assertFalse(RemoteLogic.longPressOkOpensMenu(ctx(Overlay.GROUPS)))
+    }
+
+    @Test
+    fun `d-pad in imagine si in lista, pagina stanga dreapta`() {
+        assertEquals(
+            Action.CHANNEL_PREVIOUS,
+            RemoteLogic.actionFor(RemoteKey.DPAD_UP, ctx(Overlay.NONE))
+        )
+        assertEquals(
+            Action.CHANNEL_NEXT,
+            RemoteLogic.actionFor(RemoteKey.DPAD_DOWN, ctx(Overlay.NONE))
+        )
+        assertEquals(
+            Action.OPEN_CHANNELS,
+            RemoteLogic.actionFor(RemoteKey.DPAD_LEFT, ctx(Overlay.NONE))
+        )
+        assertEquals(
+            Action.NAV_UP,
+            RemoteLogic.actionFor(RemoteKey.DPAD_UP, ctx(Overlay.CHANNELS))
+        )
+        assertEquals(
+            Action.PAGE_PREVIOUS,
+            RemoteLogic.actionFor(RemoteKey.DPAD_LEFT, ctx(Overlay.CHANNELS))
+        )
+        assertEquals(
+            Action.PAGE_NEXT,
+            RemoteLogic.actionFor(RemoteKey.DPAD_RIGHT, ctx(Overlay.CHANNELS))
+        )
+        // În Setări stânga/dreapta schimbă valoarea, nu pagina.
+        assertEquals(
+            Action.SETTING_PREVIOUS,
+            RemoteLogic.actionFor(RemoteKey.DPAD_LEFT, ctx(Overlay.SETTINGS))
+        )
+        assertEquals(
+            Action.SETTING_NEXT,
+            RemoteLogic.actionFor(RemoteKey.DPAD_RIGHT, ctx(Overlay.SETTINGS))
+        )
+    }
+
+    @Test
+    fun `la filme stanga dreapta sar 10 secunde`() {
+        val film = ctx(Overlay.NONE, isLive = false)
+        assertEquals(
+            Action.SEEK_BACK,
+            RemoteLogic.actionFor(RemoteKey.DPAD_LEFT, film)
+        )
+        assertEquals(
+            Action.SEEK_FORWARD,
+            RemoteLogic.actionFor(RemoteKey.DPAD_RIGHT, film)
+        )
+    }
+
+    @Test
+    fun `telecomenzile cu taste colorate raman echivalente`() {
+        assertEquals(
+            Action.SHOW_INFO,
+            RemoteLogic.actionFor(RemoteKey.PROG_RED, ctx())
+        )
+        assertEquals(
+            Action.TOGGLE_FAVORITE,
+            RemoteLogic.actionFor(RemoteKey.PROG_YELLOW, ctx())
+        )
+        assertEquals(
+            Action.OPEN_PROGRAMME,
+            RemoteLogic.actionFor(RemoteKey.PROG_GREEN, ctx())
+        )
+        assertEquals(
+            Action.OPEN_GROUPS,
+            RemoteLogic.actionFor(RemoteKey.PROG_BLUE, ctx())
+        )
+        assertEquals(
+            Action.OPEN_MENU,
+            RemoteLogic.actionFor(RemoteKey.MENU, ctx())
+        )
+        assertEquals(
+            Action.SUBTITLES,
+            RemoteLogic.actionFor(RemoteKey.CAPTIONS, ctx())
+        )
+    }
+}

@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.text.Editable
+import android.text.InputType
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.TextUtils
@@ -20,6 +21,7 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -56,7 +58,7 @@ import java.util.Locale
 import java.util.concurrent.Executors
 
 /**
- * AMPIPTV — varianta clasică Smart TV (1.2.5), o singură activitate.
+ * AMPIPTV — varianta clasică Smart TV (1.2.6), o singură activitate.
  *
  * Modelul cerut de Manu (video clasic tip Smart IPTV): imaginea canalului
  * e fullscreen în fundal tot timpul, fără ecran Acasă cu hero/carduri.
@@ -70,7 +72,10 @@ import java.util.concurrent.Executors
  * în fundal, listele sunt RecyclerView virtualizate cu bind ieftin (fără
  * logo-uri în rânduri), selecția e un index (nu focus per rând), EPG-ul
  * are cache de potrivire + căutare binară, căutarea e în fundal cu
- * debounce, iar saltul se poate face pe pagini sau tastând numărul.
+ * debounce, iar saltul se poate face pe pagini sau la număr din meniu,
+ * cu tastatura pe ecran (telecomanda Thomson a lui Manu nu are cifre,
+ * taste colorate sau MENU/CC: OK, Back, TV, gear, CH, D-pad; vezi
+ * RemoteLogic). Apăsarea lungă pe OK deschide meniul canalului.
  *
  * Activarea rămâne doar prin e-mail + panoul administratorului, ca
  * înainte. Nu există adăugare de playlist, Xtream, cod TV, Premium, Lock
@@ -162,9 +167,20 @@ class MainActivity : AppCompatActivity() {
     private var searchSelection: Int = 0
     private var searchGeneration = 0
 
-    // Salt la număr de canal din telecomandă (cifre + timeout).
+    // Salt la număr de canal (tastatură pe ecran din meniu; cifrele de pe
+    // telecomenzi care le au rămân echivalent, cu timeout).
     private var typedNumber: Int = 0
     private val numberJumpRunnable = Runnable { confirmNumberJump() }
+
+    // Apăsare lungă pe OK (butonul central): meniul de acțiuni al canalului.
+    private var okPressPending = false
+    private var okLongFired = false
+    private val okLongRunnable = Runnable {
+        if (okPressPending && !okLongFired) {
+            okLongFired = true
+            showLongOkMenu()
+        }
+    }
 
     private var pairingGeneration = 0
     private var pendingUpdateApk: File? = null
@@ -277,6 +293,7 @@ class MainActivity : AppCompatActivity() {
         main.removeCallbacks(tickRunnable)
         main.removeCallbacks(hideInfoRunnable)
         main.removeCallbacks(numberJumpRunnable)
+        main.removeCallbacks(okLongRunnable)
         io.shutdownNow()
         epgIo.shutdownNow()
         super.onDestroy()
@@ -1373,7 +1390,8 @@ class MainActivity : AppCompatActivity() {
                 ).apply { marginStart = dp(8) }
                 setOnClickListener { action() }
             }
-        row.addView(infoButton("☰ Canale") { openChannelList() })
+        row.addView(infoButton("☰ Meniu") { showPlayerMenu() })
+        row.addView(infoButton("Canale") { openChannelList() })
         row.addView(infoButton("Grupuri") { openGroups() })
         row.addView(infoButton("Program") { toggleProgrammePanel() })
         row.addView(infoButton("⚙ Setări") { openSettings() })
@@ -1440,7 +1458,7 @@ class MainActivity : AppCompatActivity() {
             channel.section == Section.LIVE ->
                 "Program indisponibil · ${channel.group}"
             channel.subtitleUrl != null ->
-                "${channel.group} · subtitrare română (CC)"
+                "${channel.group} · subtitrare română (ține OK apăsat: Meniu)"
             else -> channel.group
         }
         updateInfoProgress()
@@ -1484,7 +1502,7 @@ class MainActivity : AppCompatActivity() {
 
     /**
      * Panou clasic în stânga, peste imagine: antet (stea + titlu + ceas),
-     * conținutul (listă) și indiciile de taste colorate jos.
+     * conținutul (listă) și indiciile telecomenzii Thomson jos.
      */
     private fun buildPanel(
         title: String,
@@ -1532,33 +1550,53 @@ class MainActivity : AppCompatActivity() {
         return panel
     }
 
-    /** Indicii taste colorate jos: ● Info  ● Favorite  ● EPG  ● A-Z  ● Grupuri. */
-    private fun colorHintsFooter(): View {
+    /**
+     * Indicii + butoane vizibile pentru telecomanda reală Thomson
+     * (fără taste colorate/cifre/MENU/CC): acțiunile sunt și în meniul
+     * de la apăsarea lungă pe OK, navigabil cu D-pad.
+     */
+    private fun remoteHintsFooter(): View {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(6), dp(14), dp(12))
+        }
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(20), dp(10), dp(20), dp(14))
         }
-        fun hint(color: Int, text: String, action: () -> Unit) {
-            val item = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                isClickable = true
-                setPadding(dp(6), dp(4), dp(14), dp(4))
+        fun actionButton(text: String, action: () -> Unit) {
+            row.addView(Button(this).apply {
+                this.text = text
+                textSize = sp(14f)
+                setTextColor(silver)
+                isAllCaps = false
+                gravity = Gravity.CENTER
+                setPadding(dp(12), dp(6), dp(12), dp(6))
+                minHeight = 0
+                minimumHeight = 0
+                minWidth = 0
+                minimumWidth = 0
+                isFocusable = false
+                isFocusableInTouchMode = false
+                setBackgroundResource(R.drawable.focusable_bg)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(8) }
                 setOnClickListener { action() }
-            }
-            item.addView(label("●", 15f, color).apply {
-                setPadding(0, 0, dp(6), 0)
             })
-            item.addView(label(text, 15f, silver, bold = true))
-            row.addView(item)
         }
-        hint(Color.parseColor("#E5484D"), "Info") { showInfo() }
-        hint(Color.parseColor("#F5C518"), "Favorite") { favoriteKeyAction() }
-        hint(Color.parseColor("#46A758"), "EPG") { toggleProgrammePanel() }
-        hint(accent, "A-Z") { toggleSortAz() }
-        hint(silver, "Grupuri") { openGroups() }
-        return row
+        actionButton("☰ Meniu") { showLongOkMenu() }
+        actionButton("TV Grupuri") { openGroups() }
+        actionButton("⚙ Setări") { openSettings() }
+        actionButton("Căutare") { openSearch() }
+        box.addView(row)
+        box.addView(label(
+            "OK: listă / redă  ·  Ține OK apăsat: meniu canal  ·  " +
+                "Back: închide  ·  ◀ ▶: pagină  ·  CH▲▼: canal",
+            13f, textDim, maxLines = 2
+        ).apply { setPadding(dp(6), dp(8), dp(6), 0) })
+        return box
     }
 
     /** Deschide un panou peste imagine (înlocuiește panoul anterior). */
@@ -1627,9 +1665,9 @@ class MainActivity : AppCompatActivity() {
                 closePanel()
             },
             onLongPick = { index ->
+                listSelection = index
                 ctx.items.getOrNull(index)?.let { channel ->
-                    toggleFavorite(channel)
-                    channelAdapter?.notifyDataSetChanged()
+                    showChannelActions(channel, index, fromSearch = false)
                 }
             }
         )
@@ -1641,7 +1679,7 @@ class MainActivity : AppCompatActivity() {
             label(
                 when (ctx.title) {
                     FAVORITES_TITLE -> "Nu ai favorite încă.\n" +
-                        "Apasă tasta galbenă sau F pe un canal ca să-l adaugi."
+                        "Ține OK apăsat pe un canal și alege „Adaugă la favorite”."
                     else -> "Acest grup nu conține canale în lista ta."
                 },
                 17f, textDim
@@ -1653,7 +1691,7 @@ class MainActivity : AppCompatActivity() {
             list
         }
         val title = if (sortAz) "${ctx.title}  ·  A-Z" else ctx.title
-        showPanel(buildPanel(title, content, colorHintsFooter()), Overlay.CHANNELS)
+        showPanel(buildPanel(title, content, remoteHintsFooter()), Overlay.CHANNELS)
         scrollChannelListToSelection()
     }
 
@@ -1732,7 +1770,7 @@ class MainActivity : AppCompatActivity() {
             )
         })
         footer.addView(allRow)
-        footer.addView(colorHintsFooter())
+        footer.addView(remoteHintsFooter())
 
         showPanel(buildPanel("Grupuri", list, footer), Overlay.GROUPS)
         val manager = list.layoutManager as? LinearLayoutManager
@@ -2031,20 +2069,23 @@ class MainActivity : AppCompatActivity() {
 
     private fun showHelpDialog() {
         AlertDialog.Builder(this)
-            .setTitle("Tastele telecomenzii")
+            .setTitle("Tastele telecomenzii Thomson")
             .setMessage(
-                "OK sau Stânga: lista de canale. Sus/Jos în listă: navigare; " +
-                    "◀ ▶ sau PgUp/PgDn: pagină întreagă. OK pe canal: comută " +
-                    "și închide lista. Back: închide panoul, redarea continuă.\n\n" +
-                    "Sus/Jos în imagine: canalul anterior/următor. " +
-                    "Cifre 0-9: salt la numărul canalului.\n" +
-                    "Roșu/Info: informații canal. Galben sau F: favorite. " +
-                    "Verde/Ghid: programul EPG. Albastru: grupuri. " +
-                    "A-Z: sortare alfabetică. Căutare: caută canal.\n" +
-                    "MENU: program, subtitrări, audio, sincronizare traducere, " +
-                    "favorite, căutare, setări. CC (sau C): subtitrări.\n" +
-                    "La filme: Stânga/Dreapta sar -10s/+10s. " +
-                    "Play/Pauză: pauză sau reluare."
+                "OK (butonul central): lista de canale; în listă, OK pe " +
+                    "canal îl redă și închide lista.\n" +
+                    "Ține OK apăsat pe un canal: meniu cu Favorite, " +
+                    "Program (EPG), Info, Grupuri, A-Z, Căutare, salt la " +
+                    "număr, Subtitrări și Sincronizare traducere.\n" +
+                    "Back (săgeata): închide panoul, redarea continuă.\n" +
+                    "Sus/Jos în imagine: canalul anterior/următor; în " +
+                    "listă: navigare. Stânga/Dreapta în listă: pagină " +
+                    "întreagă; la filme: −10s/+10s.\n" +
+                    "CH▲/CH▼: canalul următor/anterior, oriunde.\n" +
+                    "Butonul TV: Grupuri. Rotița ⚙: Setări (dacă sistemul " +
+                    "o deschide pe ale lui, Setările sunt și în meniul " +
+                    "de la apăsarea lungă pe OK).\n" +
+                    "Căutarea și saltul la număr folosesc tastatura de " +
+                    "pe ecran, din meniu."
             )
             .setPositiveButton("Am înțeles", null)
             .show()
@@ -2078,9 +2119,9 @@ class MainActivity : AppCompatActivity() {
             playing = { -1 },
             onPick = { index -> pickSearchResult(index) },
             onLongPick = { index ->
+                searchSelection = index
                 searchResults.getOrNull(index)?.let {
-                    toggleFavorite(it)
-                    searchAdapter?.notifyDataSetChanged()
+                    showChannelActions(it, index, fromSearch = true)
                 }
             }
         )
@@ -2106,6 +2147,16 @@ class MainActivity : AppCompatActivity() {
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
         })
         input.requestFocus()
+        showOnScreenKeyboard(input)
+    }
+
+    /** Tastatura pe ecran (telecomanda Thomson nu are cifre/litere). */
+    private fun showOnScreenKeyboard(input: EditText) {
+        input.postDelayed({
+            val imm = getSystemService(INPUT_METHOD_SERVICE)
+                as? InputMethodManager
+            imm?.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
+        }, 250)
     }
 
     /** Căutare cu debounce 250ms, filtrare în fundal (mii de canale). */
@@ -2147,9 +2198,9 @@ class MainActivity : AppCompatActivity() {
             playing = { -1 },
             onPick = { index -> pickSearchResult(index) },
             onLongPick = { index ->
+                searchSelection = index
                 searchResults.getOrNull(index)?.let {
-                    toggleFavorite(it)
-                    searchAdapter?.notifyDataSetChanged()
+                    showChannelActions(it, index, fromSearch = true)
                 }
             }
         )
@@ -2182,7 +2233,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ---------- acțiuni clasice: Info, Favorite, A-Z, meniu ----------
-    /** Info (roșu): bara de info + programul curent, peste imagine. */
+    /** Info: bara de info + programul curent, peste imagine. */
     private fun showInfo() {
         if (overlay != Overlay.NONE && overlay != Overlay.PROGRAMME) {
             closePanel()
@@ -2197,7 +2248,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** Galben/F: favorite pe canalul selectat în listă sau pe cel redat. */
+    /** Favorite pe canalul selectat în listă sau pe cel redat. */
     private fun favoriteKeyAction() {
         val channel = when (overlay) {
             Overlay.CHANNELS -> context?.items?.getOrNull(listSelection)
@@ -2237,7 +2288,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** Meniul MENU: toate acțiunile reale, navigabile cu telecomanda. */
+    /** Meniul complet (apăsare lungă OK / MENU): acțiuni navigabile D-pad. */
     private fun showPlayerMenu() {
         val exo = player
         val channel = currentChannel()
@@ -2255,7 +2306,9 @@ class MainActivity : AppCompatActivity() {
             openChannelList()
         }
         actions += "Căutare" to { openSearch() }
+        actions += "Salt la număr de canal" to { showNumberJumpDialog() }
         actions += "Sortare A-Z" to { toggleSortAz() }
+        actions += "Info" to { showInfo() }
         if (channel != null) {
             actions += (if (channel.favoriteKey in favorites) {
                 "Scoate de la favorite"
@@ -2281,12 +2334,211 @@ class MainActivity : AppCompatActivity() {
             }
         }
         actions += "Setări" to { openSettings() }
+        actions += "Ajutor telecomandă" to { showHelpDialog() }
         AlertDialog.Builder(this)
             .setTitle(channel?.name ?: "AMPIPTV")
             .setItems(actions.map { it.first }.toTypedArray()) { _, which ->
                 actions[which].second()
             }
             .show()
+    }
+
+
+    // ---------- meniul canalului: apăsare lungă pe OK ----------
+    /** Canalul vizat de apăsarea lungă OK, după panoul deschis. */
+    private fun showLongOkMenu() {
+        when (overlay) {
+            Overlay.CHANNELS -> {
+                val channel = context?.items?.getOrNull(listSelection)
+                if (channel != null) {
+                    showChannelActions(channel, listSelection, fromSearch = false)
+                } else {
+                    showPlayerMenu()
+                }
+            }
+            Overlay.SEARCH -> {
+                val channel = searchResults.getOrNull(searchSelection)
+                if (channel != null && currentFocus !is EditText) {
+                    showChannelActions(channel, searchSelection, fromSearch = true)
+                } else {
+                    showPlayerMenu()
+                }
+            }
+            else -> {
+                val channel = currentChannel()
+                if (channel != null && playingIndex >= 0) {
+                    showChannelActions(channel, playingIndex, fromSearch = false)
+                } else {
+                    showPlayerMenu()
+                }
+            }
+        }
+    }
+
+    /** Pornește canalul ales din meniu, dacă nu e deja cel redat. */
+    private fun ensurePlaying(index: Int, fromSearch: Boolean) {
+        if (fromSearch) {
+            pickSearchResult(index)
+        } else if (index != playingIndex) {
+            startChannel(index)
+            closePanel()
+        } else if (overlay != Overlay.NONE) {
+            // Același canal/film: nu-l repornim, doar închidem panoul.
+            closePanel()
+        }
+    }
+
+    /**
+     * Acțiunile canalului, navigabile cu D-pad + OK, fără taste colorate:
+     * Favorite, Program (EPG), Info, Grupuri, A-Z, Căutare, salt la număr,
+     * Subtitrări, Sincronizare traducere, Setări.
+     */
+    private fun showChannelActions(
+        channel: Channel,
+        index: Int,
+        fromSearch: Boolean
+    ) {
+        val actions = mutableListOf<Pair<String, () -> Unit>>()
+        actions += (if (channel.favoriteKey in favorites) {
+            "★ Scoate de la favorite"
+        } else {
+            "☆ Adaugă la favorite"
+        }) to {
+            toggleFavorite(channel)
+            channelAdapter?.notifyDataSetChanged()
+            searchAdapter?.notifyDataSetChanged()
+            updateInfoBar()
+        }
+        actions += "Program (EPG)" to {
+            ensurePlaying(index, fromSearch)
+            programmeDayOffset = 0
+            buildProgrammePanel()
+        }
+        actions += "Info" to { showChannelInfo(channel) }
+        actions += "Grupuri" to { openGroups() }
+        actions += "Sortare A-Z" to { toggleSortAz() }
+        actions += "Căutare" to { openSearch() }
+        actions += "Salt la număr de canal" to { showNumberJumpDialog() }
+        actions += "Subtitrări" to {
+            ensurePlaying(index, fromSearch)
+            main.postDelayed({ showTrackDialog(C.TRACK_TYPE_TEXT) }, 700)
+        }
+        if (channel.subtitleUrl != null) {
+            actions += ("Sincronizare traducere (" +
+                subtitleOffsetLabel(store.subtitleOffsetMs(channel.name)) +
+                ")") to {
+                ensurePlaying(index, fromSearch)
+                showSubtitleSyncDialog()
+            }
+        }
+        actions += "Audio" to {
+            ensurePlaying(index, fromSearch)
+            main.postDelayed({ showTrackDialog(C.TRACK_TYPE_AUDIO) }, 700)
+        }
+        actions += "Setări" to { openSettings() }
+        AlertDialog.Builder(this)
+            .setTitle(channel.name)
+            .setItems(actions.map { it.first }.toTypedArray()) { _, which ->
+                actions[which].second()
+            }
+            .show()
+    }
+
+    /** Info canal selectat: grup, programul curent și următorul din EPG. */
+    private fun showChannelInfo(channel: Channel) {
+        val now = epgNow(channel)
+        val message = buildString {
+            append("Grup: ${channel.group}")
+            ClassicLogic.qualityBadge(channel.name)?.let { append("  [$it]") }
+            if (channel.favoriteKey in favorites) append("\n★ La favorite")
+            if (now != null) {
+                append(
+                    "\n\nAcum: ${now.title} " +
+                        "(${formatTime(now.startMs)}–${formatTime(now.stopMs)})"
+                )
+                now.description?.takeIf { it.isNotBlank() }
+                    ?.let { append("\n$it") }
+            } else if (channel.section == Section.LIVE) {
+                append("\n\nProgram indisponibil în ghidul TV.")
+            }
+            if (channel.subtitleUrl != null) {
+                append("\nSubtitrare română disponibilă.")
+            }
+        }
+        AlertDialog.Builder(this)
+            .setTitle(channel.name)
+            .setMessage(message)
+            .setPositiveButton("Am înțeles", null)
+            .show()
+    }
+
+    /**
+     * Salt la număr de canal cu tastatura pe ecran (telecomanda Thomson
+     * nu are cifre): număr din lista curentă, OK = saltă.
+     */
+    private fun showNumberJumpDialog() {
+        val size = context?.items?.size ?: 0
+        if (size == 0) {
+            toast("Nu există canale în lista aceasta.")
+            return
+        }
+        val input = EditText(this).apply {
+            hint = "Număr canal (1–$size)"
+            inputType = InputType.TYPE_CLASS_NUMBER
+            textSize = sp(20f)
+            setSingleLine(true)
+            setTextColor(textMain)
+            setHintTextColor(textDim)
+            setBackgroundResource(R.drawable.input_bg)
+            setPadding(dp(20), dp(13), dp(20), dp(13))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Salt la număr de canal")
+            .setMessage("Lista curentă are $size canale.")
+            .setView(input)
+            .setPositiveButton("Saltă") { _, _ ->
+                val number = input.text.toString().trim().toIntOrNull()
+                if (number == null) {
+                    toast("Scrie un număr între 1 și $size.")
+                } else {
+                    jumpToNumber(number)
+                }
+            }
+            .setNegativeButton("Anulează", null)
+            .create()
+        dialog.show()
+        input.requestFocus()
+        showOnScreenKeyboard(input)
+    }
+
+    /** Saltă la numărul (de la 1) din lista curentă. */
+    private fun jumpToNumber(number: Int) {
+        val size = context?.items?.size ?: return
+        val index = ClassicLogic.numberToIndex(number, size)
+        if (index == null) {
+            toast("Canalul $number nu există în lista aceasta ($size canale).")
+            return
+        }
+        if (overlay == Overlay.CHANNELS) {
+            moveListSelection(index)
+        } else {
+            startChannel(index)
+            closePanel()
+        }
+    }
+
+    /** CH▲/CH▼: schimbă canalul oriunde, fără să închidă panoul deschis. */
+    private fun changeChannelBy(delta: Int) {
+        val ctx = context
+        if (ctx == null || ctx.items.isEmpty() || playingIndex < 0) {
+            openChannelList()
+            return
+        }
+        val next = ClassicLogic.wrapIndex(playingIndex, delta, ctx.items.size)
+        startChannel(next)
+        if (overlay == Overlay.CHANNELS) {
+            moveListSelection(next)
+        }
     }
 
     // ---------- player: o instanță, imaginea rămâne în fundal ----------
@@ -2343,7 +2595,12 @@ class MainActivity : AppCompatActivity() {
         ensurePlayer()
         playerView?.setKeepContentOnPlayerReset(store.switchTypeIndex() == 1)
         setSpinnerVisible(true)
-        showInfoBar()
+        // Cu panou deschis (ex. CH în listă) bara de info nu acoperă panoul.
+        if (overlay == Overlay.NONE || overlay == Overlay.PROGRAMME) {
+            showInfoBar()
+        } else {
+            updateInfoBar()
+        }
         if (overlay == Overlay.PROGRAMME) buildProgrammePanel()
         loadChannelMedia(channel, startPositionMs = 0L, playWhenReady = true)
     }
@@ -2724,7 +2981,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         content.addView(label(
-            "Stânga/Dreapta: ziua  ·  Sus/Jos: derulare  ·  Back sau Ghid: închide",
+            "Stânga/Dreapta: ziua  ·  Sus/Jos: derulare  ·  Back: închide",
             13f, textDim
         ).apply { setPadding(0, dp(14), 0, 0) })
 
@@ -2848,18 +3105,7 @@ class MainActivity : AppCompatActivity() {
         val number = typedNumber
         typedNumber = 0
         numberJumpView?.visibility = View.GONE
-        if (number == 0) return
-        val size = context?.items?.size ?: return
-        val index = ClassicLogic.numberToIndex(number, size)
-        if (index == null) {
-            toast("Canalul $number nu există în lista aceasta ($size canale).")
-            return
-        }
-        if (overlay == Overlay.CHANNELS) {
-            moveListSelection(index)
-        } else {
-            startChannel(index)
-        }
+        if (number != 0) jumpToNumber(number)
     }
 
     private fun cancelNumberJump() {
@@ -2868,16 +3114,133 @@ class MainActivity : AppCompatActivity() {
         main.removeCallbacks(numberJumpRunnable)
     }
 
-    // ---------- taste telecomandă ----------
+    // ---------- taste telecomandă (Thomson reală + echivalente) ----------
+    /** Traduce keycode-ul Android în tasta logică din [RemoteLogic]. */
+    private fun remoteKeyOf(keyCode: Int): RemoteLogic.RemoteKey = when (keyCode) {
+        KeyEvent.KEYCODE_DPAD_UP -> RemoteLogic.RemoteKey.DPAD_UP
+        KeyEvent.KEYCODE_DPAD_DOWN -> RemoteLogic.RemoteKey.DPAD_DOWN
+        KeyEvent.KEYCODE_DPAD_LEFT -> RemoteLogic.RemoteKey.DPAD_LEFT
+        KeyEvent.KEYCODE_DPAD_RIGHT -> RemoteLogic.RemoteKey.DPAD_RIGHT
+        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
+        KeyEvent.KEYCODE_NUMPAD_ENTER -> RemoteLogic.RemoteKey.OK
+        KeyEvent.KEYCODE_BACK -> RemoteLogic.RemoteKey.BACK
+        KeyEvent.KEYCODE_CHANNEL_UP -> RemoteLogic.RemoteKey.CHANNEL_UP
+        KeyEvent.KEYCODE_CHANNEL_DOWN -> RemoteLogic.RemoteKey.CHANNEL_DOWN
+        // Butonul TV/ghid: firmware-ul Thomson îl poate livra ca GUIDE,
+        // TV sau TV_CONTENTS_MENU; toate deschid Grupuri, coerent cu
+        // indiciul de pe ecran. (TV_INPUT e sursa de intrare, nu-l luăm.)
+        KeyEvent.KEYCODE_GUIDE, KeyEvent.KEYCODE_TV,
+        KeyEvent.KEYCODE_TV_CONTENTS_MENU -> RemoteLogic.RemoteKey.TV_GUIDE
+        // Rotița ⚙ de setări, dacă sistemul o livrează aplicației.
+        KeyEvent.KEYCODE_SETTINGS -> RemoteLogic.RemoteKey.SETTINGS
+        KeyEvent.KEYCODE_MENU -> RemoteLogic.RemoteKey.MENU
+        KeyEvent.KEYCODE_SEARCH -> RemoteLogic.RemoteKey.SEARCH
+        KeyEvent.KEYCODE_INFO -> RemoteLogic.RemoteKey.INFO
+        KeyEvent.KEYCODE_BOOKMARK -> RemoteLogic.RemoteKey.BOOKMARK
+        KeyEvent.KEYCODE_CAPTIONS -> RemoteLogic.RemoteKey.CAPTIONS
+        KeyEvent.KEYCODE_MEDIA_AUDIO_TRACK -> RemoteLogic.RemoteKey.AUDIO_TRACK
+        KeyEvent.KEYCODE_PROG_RED -> RemoteLogic.RemoteKey.PROG_RED
+        KeyEvent.KEYCODE_PROG_GREEN -> RemoteLogic.RemoteKey.PROG_GREEN
+        KeyEvent.KEYCODE_PROG_YELLOW -> RemoteLogic.RemoteKey.PROG_YELLOW
+        KeyEvent.KEYCODE_PROG_BLUE -> RemoteLogic.RemoteKey.PROG_BLUE
+        KeyEvent.KEYCODE_PAGE_UP -> RemoteLogic.RemoteKey.PAGE_UP
+        KeyEvent.KEYCODE_PAGE_DOWN -> RemoteLogic.RemoteKey.PAGE_DOWN
+        KeyEvent.KEYCODE_MEDIA_REWIND -> RemoteLogic.RemoteKey.MEDIA_REWIND
+        KeyEvent.KEYCODE_MEDIA_FAST_FORWARD ->
+            RemoteLogic.RemoteKey.MEDIA_FAST_FORWARD
+        KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY,
+        KeyEvent.KEYCODE_MEDIA_PAUSE -> RemoteLogic.RemoteKey.PLAY_PAUSE
+        KeyEvent.KEYCODE_F -> RemoteLogic.RemoteKey.KEY_F
+        KeyEvent.KEYCODE_A -> RemoteLogic.RemoteKey.KEY_A
+        KeyEvent.KEYCODE_C -> RemoteLogic.RemoteKey.KEY_C
+        else -> RemoteLogic.RemoteKey.OTHER
+    }
+
+    private fun remoteContext(): RemoteLogic.Context = RemoteLogic.Context(
+        overlay = when (overlay) {
+            Overlay.NONE -> RemoteLogic.Overlay.NONE
+            Overlay.CHANNELS -> RemoteLogic.Overlay.CHANNELS
+            Overlay.GROUPS -> RemoteLogic.Overlay.GROUPS
+            Overlay.SETTINGS -> RemoteLogic.Overlay.SETTINGS
+            Overlay.SEARCH -> RemoteLogic.Overlay.SEARCH
+            Overlay.PROGRAMME -> RemoteLogic.Overlay.PROGRAMME
+        },
+        isLive = currentChannel()?.section == Section.LIVE,
+        hasChannel = currentChannel() != null,
+        searchInputFocused = currentFocus is EditText
+    )
+
+    private fun isOkKey(keyCode: Int): Boolean =
+        keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+            keyCode == KeyEvent.KEYCODE_ENTER ||
+            keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+
+    /** OK scurt: listă în imagine, redă canalul selectat în panouri. */
+    private fun performShortOk() {
+        if (typedNumber > 0) {
+            main.removeCallbacks(numberJumpRunnable)
+            confirmNumberJump()
+            return
+        }
+        when (overlay) {
+            Overlay.CHANNELS -> {
+                if (context?.items?.isNotEmpty() == true) {
+                    startChannel(listSelection)
+                    closePanel()
+                }
+            }
+            Overlay.SEARCH -> {
+                if (currentFocus !is EditText && searchResults.isNotEmpty()) {
+                    pickSearchResult(searchSelection)
+                }
+            }
+            Overlay.NONE -> {
+                listSelection = playingIndex.coerceAtLeast(0)
+                openChannelList()
+            }
+            else -> Unit
+        }
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.action != KeyEvent.ACTION_DOWN || screen != Screen.TV) {
+        if (screen != Screen.TV) {
             return super.dispatchKeyEvent(event)
         }
         val key = event.keyCode
+
+        // OK: apăsare scurtă = confirmă/lista; lungă = meniul canalului.
+        if (isOkKey(key) &&
+            RemoteLogic.longPressOkOpensMenu(remoteContext())
+        ) {
+            when (event.action) {
+                KeyEvent.ACTION_DOWN -> {
+                    if (event.repeatCount == 0) {
+                        okPressPending = true
+                        okLongFired = false
+                        main.removeCallbacks(okLongRunnable)
+                        main.postDelayed(okLongRunnable, OK_LONG_PRESS_MS)
+                    }
+                    return true
+                }
+                KeyEvent.ACTION_UP -> {
+                    main.removeCallbacks(okLongRunnable)
+                    val wasPending = okPressPending
+                    val wasLong = okLongFired
+                    okPressPending = false
+                    okLongFired = false
+                    if (wasPending && !wasLong) performShortOk()
+                    return true
+                }
+            }
+        }
+        if (event.action != KeyEvent.ACTION_DOWN) {
+            return super.dispatchKeyEvent(event)
+        }
         val isLive = currentChannel()?.section == Section.LIVE
         val pageSize = 15
 
-        // Cifre 0-9: salt la număr (nu în căutare/setări, unde se scrie).
+        // Cifre (doar telecomenzi care le au; Thomson folosește meniul
+        // „Salt la număr de canal” cu tastatura pe ecran).
         if (key in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 &&
             (overlay == Overlay.NONE || overlay == Overlay.CHANNELS) &&
             currentFocus !is EditText
@@ -2885,65 +3248,73 @@ class MainActivity : AppCompatActivity() {
             typeDigit(key - KeyEvent.KEYCODE_0)
             return true
         }
-        if (typedNumber > 0 &&
-            (key == KeyEvent.KEYCODE_ENTER || key == KeyEvent.KEYCODE_NUMPAD_ENTER)
-        ) {
+        if (typedNumber > 0 && isOkKey(key)) {
             main.removeCallbacks(numberJumpRunnable)
             confirmNumberJump()
             return true
         }
 
-        // Taste colorate + echivalente, valabile în orice panou.
-        when (key) {
-            KeyEvent.KEYCODE_PROG_RED, KeyEvent.KEYCODE_INFO -> {
-                showInfo(); return true
-            }
-            KeyEvent.KEYCODE_PROG_YELLOW, KeyEvent.KEYCODE_BOOKMARK -> {
-                favoriteKeyAction(); return true
-            }
-            KeyEvent.KEYCODE_PROG_GREEN, KeyEvent.KEYCODE_GUIDE -> {
-                toggleProgrammePanel(); return true
-            }
-            KeyEvent.KEYCODE_PROG_BLUE -> {
-                openGroups(); return true
-            }
-            KeyEvent.KEYCODE_F -> {
-                if (currentFocus !is EditText) {
-                    favoriteKeyAction(); return true
-                }
-            }
-            KeyEvent.KEYCODE_SEARCH -> {
-                openSearch(); return true
-            }
-            KeyEvent.KEYCODE_SETTINGS -> {
-                openSettings(); return true
-            }
-            KeyEvent.KEYCODE_MENU -> {
-                showPlayerMenu(); return true
-            }
-            KeyEvent.KEYCODE_CAPTIONS, KeyEvent.KEYCODE_C -> {
-                if (currentFocus !is EditText) {
-                    showTrackDialog(C.TRACK_TYPE_TEXT); return true
-                }
-            }
-            KeyEvent.KEYCODE_MEDIA_AUDIO_TRACK -> {
-                showTrackDialog(C.TRACK_TYPE_AUDIO); return true
-            }
-            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
-            KeyEvent.KEYCODE_MEDIA_PLAY,
-            KeyEvent.KEYCODE_MEDIA_PAUSE -> {
-                if (currentChannel() != null) {
-                    togglePlayPause(); return true
-                }
-            }
-            KeyEvent.KEYCODE_BACK -> {
+        // Taste globale, decise de RemoteLogic (testat unitar).
+        when (RemoteLogic.actionFor(remoteKeyOf(key), remoteContext())) {
+            RemoteLogic.Action.BACK -> {
                 cancelNumberJump()
-                when {
-                    overlay != Overlay.NONE -> closePanel()
-                    else -> confirmExit()
-                }
+                if (overlay != Overlay.NONE) closePanel() else confirmExit()
                 return true
             }
+            RemoteLogic.Action.CHANNEL_NEXT -> {
+                // În imagine D-pad Jos e tot canal următor; CH la fel,
+                // dar CH merge și cu panoul deschis, fără să-l închidă.
+                if (key == KeyEvent.KEYCODE_CHANNEL_UP ||
+                    overlay == Overlay.NONE
+                ) {
+                    changeChannelBy(1)
+                    return true
+                }
+            }
+            RemoteLogic.Action.CHANNEL_PREVIOUS -> {
+                if (key == KeyEvent.KEYCODE_CHANNEL_DOWN ||
+                    overlay == Overlay.NONE
+                ) {
+                    changeChannelBy(-1)
+                    return true
+                }
+            }
+            RemoteLogic.Action.OPEN_GROUPS -> {
+                openGroups(); return true
+            }
+            RemoteLogic.Action.OPEN_SETTINGS -> {
+                openSettings(); return true
+            }
+            RemoteLogic.Action.OPEN_MENU -> {
+                showPlayerMenu(); return true
+            }
+            RemoteLogic.Action.OPEN_SEARCH -> {
+                openSearch(); return true
+            }
+            RemoteLogic.Action.SHOW_INFO -> {
+                showInfo(); return true
+            }
+            RemoteLogic.Action.TOGGLE_FAVORITE -> {
+                favoriteKeyAction(); return true
+            }
+            RemoteLogic.Action.OPEN_PROGRAMME -> {
+                // Dreapta în imagine (live) sau tasta verde la alți clienți.
+                if (key == KeyEvent.KEYCODE_PROG_GREEN ||
+                    overlay == Overlay.NONE
+                ) {
+                    toggleProgrammePanel(); return true
+                }
+            }
+            RemoteLogic.Action.SUBTITLES -> {
+                showTrackDialog(C.TRACK_TYPE_TEXT); return true
+            }
+            RemoteLogic.Action.AUDIO -> {
+                showTrackDialog(C.TRACK_TYPE_AUDIO); return true
+            }
+            RemoteLogic.Action.PLAY_PAUSE -> {
+                togglePlayPause(); return true
+            }
+            else -> Unit
         }
 
         when (overlay) {
@@ -2960,14 +3331,12 @@ class MainActivity : AppCompatActivity() {
                             ClassicLogic.wrapIndex(listSelection, 1, size)
                         ); return true
                     }
-                    KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_PAGE_UP,
-                    KeyEvent.KEYCODE_CHANNEL_DOWN -> {
+                    KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_PAGE_UP -> {
                         moveListSelection(
                             ClassicLogic.pageIndex(listSelection, -1, pageSize, size)
                         ); return true
                     }
-                    KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_PAGE_DOWN,
-                    KeyEvent.KEYCODE_CHANNEL_UP -> {
+                    KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_PAGE_DOWN -> {
                         moveListSelection(
                             ClassicLogic.pageIndex(listSelection, 1, pageSize, size)
                         ); return true
@@ -3119,7 +3488,7 @@ class MainActivity : AppCompatActivity() {
             Overlay.NONE -> {
                 val size = context?.items?.size ?: 0
                 when (key) {
-                    KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
+                    KeyEvent.KEYCODE_DPAD_UP -> {
                         if (size > 0 && playingIndex >= 0) {
                             startChannel(
                                 ClassicLogic.wrapIndex(playingIndex, -1, size)
@@ -3129,7 +3498,7 @@ class MainActivity : AppCompatActivity() {
                         }
                         return true
                     }
-                    KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
+                    KeyEvent.KEYCODE_DPAD_DOWN -> {
                         if (size > 0 && playingIndex >= 0) {
                             startChannel(
                                 ClassicLogic.wrapIndex(playingIndex, 1, size)
@@ -3169,15 +3538,6 @@ class MainActivity : AppCompatActivity() {
                     }
                     KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
                         if (!isLive) { seekBy(10_000L); return true }
-                    }
-                    // Nu există KEYCODE_LIST în android.view.KeyEvent;
-                    // tasta „listă/meniu conținut” de pe telecomenzile TV
-                    // e KEYCODE_TV_CONTENTS_MENU.
-                    KeyEvent.KEYCODE_TV_CONTENTS_MENU,
-                    KeyEvent.KEYCODE_TV_INPUT -> {
-                        listSelection = playingIndex.coerceAtLeast(0)
-                        openChannelList()
-                        return true
                     }
                 }
             }
@@ -3566,6 +3926,7 @@ class MainActivity : AppCompatActivity() {
         private const val ACCESS_CHECK_INTERVAL_MS = 15L * 60 * 1000
         private const val INFO_BAR_MS = 4_000L
         private const val NUMBER_JUMP_MS = 1_800L
+        private const val OK_LONG_PRESS_MS = 600L
         private const val ALL_GROUP_INDEX = -1
         private const val ALL_CHANNELS_TITLE = "Toate canalele"
         private const val FAVORITES_TITLE = "Favorite"
