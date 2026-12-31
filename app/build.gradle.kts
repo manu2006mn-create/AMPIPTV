@@ -13,6 +13,14 @@ fun secretEnv(name: String): String? {
     return v.takeIf { it.isNotBlank() }
 }
 
+// Parola cheii de semnare: prin design e aceeași valoare ca parola
+// keystore-ului (generată o singură dată), deci o citim din
+// AMPIPTV_KEYSTORE_PASSWORD, verificată deja de diagnosticul din workflow.
+// Astfel build-ul nu mai depinde de secretul separat AMPIPTV_KEY_PASSWORD,
+// care poate ajunge diferit la copiere; rămâne doar ca fallback.
+fun signingKeyPassword(): String? =
+    secretEnv("AMPIPTV_KEYSTORE_PASSWORD") ?: secretEnv("AMPIPTV_KEY_PASSWORD")
+
 android {
     namespace = "com.ampiptv.app"
     compileSdk = 35
@@ -64,11 +72,11 @@ android {
         println("AMPIPTV signing (taskGraph): keystore=" + (ks?.absolutePath ?: "LIPSA") +
             " storePassword=" + if (secretEnv("AMPIPTV_KEYSTORE_PASSWORD").isNullOrBlank()) "LIPSA" else "prezent" +
             " keyAlias=" + if (System.getenv("AMPIPTV_KEY_ALIAS").isNullOrBlank()) "LIPSA" else "prezent" +
-            " keyPassword=" + if (secretEnv("AMPIPTV_KEY_PASSWORD").isNullOrBlank()) "LIPSA" else "prezent")
+            " keyPassword=" + if (signingKeyPassword().isNullOrBlank()) "LIPSA" else "prezent (din parola keystore)")
         if (System.getenv("CI") == "true" &&
             allTasks.any { it.name in listOf("assembleRelease", "packageRelease", "bundleRelease") }) {
             val missing = listOf(
-                "AMPIPTV_KEYSTORE_PASSWORD", "AMPIPTV_KEY_ALIAS", "AMPIPTV_KEY_PASSWORD"
+                "AMPIPTV_KEYSTORE_PASSWORD", "AMPIPTV_KEY_ALIAS"
             ).filter { secretEnv(it) == null }
             if (missing.isNotEmpty()) {
                 throw GradleException(
@@ -83,7 +91,7 @@ android {
                 storeType = "PKCS12"
                 storePassword = secretEnv("AMPIPTV_KEYSTORE_PASSWORD")
                 keyAlias = "ampiptv"
-                keyPassword = secretEnv("AMPIPTV_KEY_PASSWORD")
+                keyPassword = signingKeyPassword()
             }
             buildTypes.getByName("release").signingConfig =
                 signingConfigs.getByName("release")
@@ -101,7 +109,7 @@ android {
                 storeType = "PKCS12"
                 storePassword = secretEnv("AMPIPTV_KEYSTORE_PASSWORD")
                 keyAlias = "ampiptv"
-                keyPassword = secretEnv("AMPIPTV_KEY_PASSWORD")
+                keyPassword = signingKeyPassword()
             }
         }
     }
