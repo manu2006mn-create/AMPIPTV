@@ -45,8 +45,8 @@ android {
         applicationId = "com.ampiptv.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 18
-        versionName = "1.3.7"
+        versionCode = 19
+        versionName = "1.3.8"
     }
 
     buildFeatures {
@@ -60,8 +60,12 @@ android {
     packaging {
         resources {
             excludes += setOf(
+                "/assets/dexopt/baseline.prof",
+                "/assets/dexopt/baseline.profm",
                 "assets/dexopt/baseline.prof",
-                "assets/dexopt/baseline.profm"
+                "assets/dexopt/baseline.profm",
+                "**/dexopt/baseline.prof",
+                "**/dexopt/baseline.profm"
             )
         }
     }
