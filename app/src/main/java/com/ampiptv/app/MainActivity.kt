@@ -257,14 +257,14 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ---------- culori: albastru-argintiu, accent din setări ----------
-    private val bg = Color.parseColor("#050B14")
-    private val panelColor = Color.argb(216, 4, 10, 20) // semi-transparent închis
-    private val separatorColor = Color.parseColor("#1C2E47")
-    private val silver = Color.parseColor("#C9D6E8")
-    private val textMain = Color.parseColor("#F4F8FF")
-    private val textDim = Color.parseColor("#9FB3C8")
-    private val starDim = Color.parseColor("#6E87A6")
+    // ---------- culori: panouri transparente incolore, ca referința clasică ----------
+    private val bg = Color.parseColor("#050505")
+    private val panelColor = Color.argb(140, 0, 0, 0) // transparent incolor, ca Smart IPTV clasic
+    private val separatorColor = Color.argb(90, 255, 255, 255)
+    private val silver = Color.parseColor("#E8E8E8")
+    private val textMain = Color.parseColor("#FFFFFF")
+    private val textDim = Color.parseColor("#D8D8D8")
+    private val starDim = Color.parseColor("#AAAAAA")
     /** Accentul temei (nuanță albastru-argintiu aleasă în Setări). */
     private var accent: Int = ClassicLogic.THEME_SHADES[0].accentArgb
 
@@ -1379,7 +1379,7 @@ class MainActivity : AppCompatActivity() {
 
         // Ceas sus-stânga, ca în varianta clasică.
         val clock = label("", 20f, textMain, bold = true).apply {
-            setBackgroundColor(Color.argb(150, 4, 10, 20))
+            setBackgroundColor(Color.argb(95, 0, 0, 0))
             setPadding(dp(14), dp(6), dp(14), dp(6))
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -1401,7 +1401,7 @@ class MainActivity : AppCompatActivity() {
 
         // Numărul tastat pentru saltul la canal, mare, sus-dreapta.
         val numberView = label("", 44f, textMain, bold = true).apply {
-            setBackgroundColor(Color.argb(170, 4, 10, 20))
+            setBackgroundColor(Color.argb(110, 0, 0, 0))
             setPadding(dp(20), dp(8), dp(20), dp(8))
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -1429,7 +1429,7 @@ class MainActivity : AppCompatActivity() {
     private fun buildInfoBar(): View {
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.argb(205, 4, 10, 20))
+            setBackgroundColor(Color.argb(145, 0, 0, 0))
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM
@@ -2702,8 +2702,8 @@ class MainActivity : AppCompatActivity() {
         val disc = View(this).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.argb(205, 4, 10, 20))
-                setStroke(dp(2), Color.argb(180, 201, 214, 232))
+                setColor(Color.argb(145, 0, 0, 0))
+                setStroke(dp(2), Color.argb(160, 255, 255, 255))
             }
             layoutParams = FrameLayout.LayoutParams(
                 discSize, discSize, Gravity.TOP or Gravity.START
@@ -2757,7 +2757,7 @@ class MainActivity : AppCompatActivity() {
         val pill = label("", 16f, textMain, bold = true, maxLines = 1).apply {
             gravity = Gravity.CENTER
             background = GradientDrawable().apply {
-                setColor(Color.argb(205, 4, 10, 20))
+                setColor(Color.argb(145, 0, 0, 0))
                 setStroke(dp(1), separatorColor)
                 cornerRadius = dp(18).toFloat()
             }
@@ -2778,7 +2778,7 @@ class MainActivity : AppCompatActivity() {
             13f, silver, maxLines = 1
         ).apply {
             gravity = Gravity.CENTER
-            setBackgroundColor(Color.argb(170, 4, 10, 20))
+            setBackgroundColor(Color.argb(110, 0, 0, 0))
             setPadding(dp(16), dp(5), dp(16), dp(5))
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -2806,7 +2806,7 @@ class MainActivity : AppCompatActivity() {
 
     /**
      * Focusul pe disc: iconița selectată are inel deschis gros și
-     * fundal albastru luminos (centrul, ca în poză); eticheta ei
+     * fundal gri transparent (centrul, ca în poză); eticheta ei
      * apare în pastila de sub disc.
      */
     private fun refreshRoundMenuSelection(animate: Boolean) {
@@ -2816,12 +2816,12 @@ class MainActivity : AppCompatActivity() {
             button.background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(
-                    if (selected) Color.argb(235, 16, 64, 120)
+                    if (selected) Color.argb(190, 70, 70, 70)
                     else Color.TRANSPARENT
                 )
                 setStroke(
                     if (selected) dp(3) else 0,
-                    if (selected) Color.parseColor("#EAF4FF") else Color.TRANSPARENT
+                    if (selected) Color.parseColor("#FFFFFF") else Color.TRANSPARENT
                 )
             }
             button.elevation = if (selected) dp(8).toFloat() else 0f
@@ -3966,7 +3966,7 @@ class MainActivity : AppCompatActivity() {
                 val isNow = programme.isNow(now)
                 val card = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
-                    setBackgroundColor(Color.argb(140, 10, 22, 38))
+                    setBackgroundColor(Color.argb(90, 0, 0, 0))
                     setPadding(dp(16), dp(11), dp(16), dp(11))
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -4669,7 +4669,7 @@ class MainActivity : AppCompatActivity() {
         top.visibility = if (selected) View.VISIBLE else View.INVISIBLE
         bottom.visibility = if (selected) View.VISIBLE else View.INVISIBLE
         shell.setBackgroundColor(
-            if (selected) Color.argb(70, 46, 124, 246) else Color.TRANSPARENT
+            if (selected) Color.argb(64, 255, 255, 255) else Color.TRANSPARENT
         )
     }
 
@@ -4779,7 +4779,7 @@ class MainActivity : AppCompatActivity() {
                     header.title.text = row.title
                     header.title.setTextColor(accent)
                     bindSelectionLines(header.shell, selected = false)
-                    header.shell.setBackgroundColor(Color.argb(46, 46, 124, 246))
+                    header.shell.setBackgroundColor(Color.argb(40, 255, 255, 255))
                 }
                 is ClassicLogic.ListRow.Item -> {
                     val channelHolder = holder as ChannelHolder
@@ -4978,8 +4978,8 @@ class MainActivity : AppCompatActivity() {
             // Valoare deschisă în dreapta, ca în referință
             // (albastru-argintiu AMPIPTV, nu galben).
             holder.value.setTextColor(
-                if (selected) Color.parseColor("#EAF4FF")
-                else Color.parseColor("#BFE3FF")
+                if (selected) Color.parseColor("#FFFFFF")
+                else Color.parseColor("#FFE9A8")
             )
             val arrowsVisible = row.onLeftRight != null
             holder.left.visibility = if (arrowsVisible) View.VISIBLE else View.INVISIBLE

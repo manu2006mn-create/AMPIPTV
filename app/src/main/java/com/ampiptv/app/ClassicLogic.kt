@@ -280,7 +280,7 @@ object ClassicLogic {
     data class ThemeShade(val label: String, val accentArgb: Int)
 
     val THEME_SHADES = listOf(
-        ThemeShade("Albastru deschis", 0xFF5AB0FF.toInt()),
+        ThemeShade("Incolor", 0xFFF2F2F2.toInt()),
         ThemeShade("Albastru intens", 0xFF2E7CF6.toInt()),
         ThemeShade("Albastru gheață", 0xFF7FC4FF.toInt()),
         ThemeShade("Argintiu albastru", 0xFFA8C6E8.toInt())
@@ -570,13 +570,13 @@ object ClassicLogic {
     fun aspectMode(index: Int): String =
         ASPECT_MODES[index.coerceIn(0, ASPECT_MODES.lastIndex)]
 
-    /** Culori pentru textul EPG (albastru-argintiu AMPIPTV). */
+    /** Culori pentru textul EPG (galben deschis implicit, ca referința clasică). */
     data class EpgTextColor(val label: String, val argb: Int)
 
     val EPG_TEXT_COLORS = listOf(
-        EpgTextColor("Albastru deschis", 0xFF8FC7FF.toInt()),
-        EpgTextColor("Argintiu", 0xFFC9D6E8.toInt()),
-        EpgTextColor("Alb", 0xFFF4F8FF.toInt()),
+        EpgTextColor("Galben deschis", 0xFFFFE9A8.toInt()),
+        EpgTextColor("Argintiu", 0xFFE8E8E8.toInt()),
+        EpgTextColor("Alb", 0xFFFFFFFF.toInt()),
         EpgTextColor("Albastru gheață", 0xFFBFE3FF.toInt())
     )
 
