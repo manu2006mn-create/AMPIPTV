@@ -1,7 +1,9 @@
 # ÎNLOCUIEȘTE MANUAL .github/workflows/build-android.yml cu acest fișier.
-# Diferență față de cel actual: versionCode automat (run_number + 1000) și
-# version-android.json publicat în release, ca actualizarea din aplicație
-# să vadă fiecare build nou fără creștere manuală de versiune.
+# Diferență față de cel actual: semnare stabilă de distribuție din secretele
+# GitHub (AMPIPTV_KEYSTORE_BASE64, AMPIPTV_KEYSTORE_PASSWORD,
+# AMPIPTV_KEY_ALIAS, AMPIPTV_KEY_PASSWORD), ca update-urile să se instaleze
+# direct, fără conflict de semnătură. Adaugă întâi secretele, apoi înlocuiește
+# acest fișier. Restul e identic cu workflow-ul actual.
 name: Build Android APK
 
 on:
@@ -69,8 +71,35 @@ jobs:
           sed -i 's/isUniversalApk = false/isUniversalApk = true/' app/build.gradle.kts
           grep -n "isUniversalApk" app/build.gradle.kts
 
-      - name: Build release APKs (universal + split pe ABI)
+      - name: Decode stable release keystore (din secretele GitHub)
+        env:
+          AMPIPTV_KEYSTORE_BASE64: ${{ secrets.AMPIPTV_KEYSTORE_BASE64 }}
+        run: |
+          set -e
+          if [ -z "$AMPIPTV_KEYSTORE_BASE64" ]; then
+            echo "Lipseste secretul AMPIPTV_KEYSTORE_BASE64 in Settings -> Secrets and variables -> Actions"
+            exit 1
+          fi
+          echo "$AMPIPTV_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/ampiptv-release.jks"
+          test -s "$RUNNER_TEMP/ampiptv-release.jks"
+          echo "Keystore de release decodat OK"
+
+      - name: Build release APKs (universal + split pe ABI, semnare stabila)
+        env:
+          AMPIPTV_KEYSTORE_PATH: ${{ runner.temp }}/ampiptv-release.jks
+          AMPIPTV_KEYSTORE_PASSWORD: ${{ secrets.AMPIPTV_KEYSTORE_PASSWORD }}
+          AMPIPTV_KEY_ALIAS: ${{ secrets.AMPIPTV_KEY_ALIAS }}
+          AMPIPTV_KEY_PASSWORD: ${{ secrets.AMPIPTV_KEY_PASSWORD }}
         run: gradle assembleRelease --stacktrace
+
+      - name: Verify APK signature (amprenta certificatului)
+        run: |
+          set -e
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort | tail -1)
+          for f in app/build/outputs/apk/release/*.apk; do
+            echo "== $f"
+            "$APKSIGNER" verify --print-certs "$f" | grep -i "SHA-256 digest" | head -1
+          done
 
       - name: Rename APKs with friendly names
         run: |
