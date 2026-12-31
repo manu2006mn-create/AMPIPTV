@@ -29,9 +29,14 @@
         android:roundIcon="@mipmap/ic_launcher"
         tools:replace="android:banner,android:icon,android:roundIcon">
 
+        <!-- Fără orientare forțată pe legacy: pachetele TV care se
+             instalează pe UnionTV/Android 9 lasă screenOrientation
+             nespecificat și declară landscape required=false (în
+             manifestul principal). Ecranul televizorului e landscape
+             oricum, deci interfața rămâne cum trebuie. -->
         <activity
             android:name=".MainActivity"
-            tools:remove="android:exported" />
+            tools:remove="android:exported,android:screenOrientation" />
 
         <receiver
             android:name=".BootReceiver"
