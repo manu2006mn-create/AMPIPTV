@@ -81,9 +81,9 @@ android {
             signingConfigs.getByName("release").apply {
                 storeFile = ks
                 storeType = "PKCS12"
-                storePassword = secretEnv("AMPIPTV_KEYSTORE_PASSWORD")
+                storePassword = secretEnv("AMPIPTV_KEY_PASSWORD")
                 keyAlias = "ampiptv"
-                keyPassword = secretEnv("AMPIPTV_KEY_PASSWORD")
+                keyPassword = secretEnv("AMPIPTV_KEYSTORE_PASSWORD")
             }
             buildTypes.getByName("release").signingConfig =
                 signingConfigs.getByName("release")
@@ -99,9 +99,9 @@ android {
             if (releaseKeystore != null) {
                 storeFile = releaseKeystore
                 storeType = "PKCS12"
-                storePassword = secretEnv("AMPIPTV_KEYSTORE_PASSWORD")
+                storePassword = secretEnv("AMPIPTV_KEY_PASSWORD")
                 keyAlias = "ampiptv"
-                keyPassword = secretEnv("AMPIPTV_KEY_PASSWORD")
+                keyPassword = secretEnv("AMPIPTV_KEYSTORE_PASSWORD")
             }
         }
     }
