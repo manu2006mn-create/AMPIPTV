@@ -272,7 +272,7 @@ final class PlaybackController: NSObject, ObservableObject {
     }
 
     /// Volum valid pentru AVPlayer: mereu între 0 și 1.
-    static func clampedVolume(_ value: Float) -> Float {
+    nonisolated static func clampedVolume(_ value: Float) -> Float {
         min(1, max(0, value))
     }
 
