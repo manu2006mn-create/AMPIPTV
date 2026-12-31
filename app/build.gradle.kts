@@ -182,26 +182,6 @@ android {
         }
     }
 
-    // Numele APK-ului legacy universal trebuie să fie clar și să nu conțină
-    // „universal”, ca pasul de redenumire din workflow-ul existent să nu-l
-    // suprascrie peste AMPIPTV-universal.apk. Split-urile legacy primesc
-    // nume proprii, fără sufixul ABI complet, din același motiv.
-    applicationVariants.configureEach {
-        if (flavorName == "legacy") {
-            outputs.configureEach {
-                val abi = filters
-                    .firstOrNull { it.filterType == com.android.build.OutputFile.ABI }
-                    ?.identifier
-                outputFileName = when (abi) {
-                    null -> "AMPIPTV-legacy.apk"
-                    "arm64-v8a" -> "AMPIPTV-legacy-arm64.apk"
-                    "armeabi-v7a" -> "AMPIPTV-legacy-arm.apk"
-                    else -> "AMPIPTV-legacy-$abi.apk"
-                }
-            }
-        }
-    }
-
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -226,18 +206,31 @@ dependencies {
 
 // Workflow-ul existent (pe care nu-l putem edita din conector) caută
 // APK-urile în app/build/outputs/apk/release/*.apk. Cu flavor-uri, AGP le
-// pune în apk/standard/release și apk/legacy/release, deci le colectăm
-// după assembleRelease în folderul așteptat de workflow. Numele sunt
-// distincte între variante, deci nu se suprascriu.
-val collectReleaseApks = tasks.register<org.gradle.api.tasks.Copy>("collectReleaseApks") {
-    from(
-        "build/outputs/apk/standard/release",
-        "build/outputs/apk/legacy/release"
-    )
-    include("*.apk")
-    into("build/outputs/apk/release")
-}
-
-tasks.matching { it.name == "assembleRelease" }.configureEach {
-    finalizedBy(collectReleaseApks)
+// pune în apk/standard/release și apk/legacy/release, deci după
+// assembleRelease le copiem în folderul așteptat de workflow. APK-ul
+// legacy universal primește numele clar AMPIPTV-legacy.apk (fără
+// „universal”, ca pasul de redenumire din workflow să nu-l suprascrie
+// peste AMPIPTV-universal.apk); split-urile legacy primesc nume proprii.
+tasks.named("assembleRelease") {
+    doLast {
+        copy {
+            from("build/outputs/apk/standard/release") {
+                include("*.apk")
+            }
+            from("build/outputs/apk/legacy/release") {
+                include("*.apk")
+                rename { name ->
+                    when {
+                        name.contains("universal") -> "AMPIPTV-legacy.apk"
+                        name.contains("arm64-v8a") -> "AMPIPTV-legacy-arm64.apk"
+                        name.contains("armeabi-v7a") -> "AMPIPTV-legacy-arm.apk"
+                        name.contains("x86_64") -> "AMPIPTV-legacy-x86_64.apk"
+                        name.contains("x86") -> "AMPIPTV-legacy-x86.apk"
+                        else -> name
+                    }
+                }
+            }
+            into("build/outputs/apk/release")
+        }
+    }
 }
