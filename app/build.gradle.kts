@@ -211,9 +211,9 @@ dependencies {
 // legacy universal primește numele clar AMPIPTV-legacy.apk (fără
 // „universal”, ca pasul de redenumire din workflow să nu-l suprascrie
 // peste AMPIPTV-universal.apk); split-urile legacy primesc nume proprii.
-tasks.named("assembleRelease") {
+tasks.matching { it.name == "assembleRelease" }.configureEach {
     doLast {
-        copy {
+        project.copy {
             from("build/outputs/apk/standard/release") {
                 include("*.apk")
             }
