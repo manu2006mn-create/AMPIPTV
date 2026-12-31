@@ -459,8 +459,14 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun toast(msg: String) =
-        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+    private var currentToast: Toast? = null
+
+    private fun toast(msg: String) {
+        // Fără coadă: un mesaj nou îl înlocuiește pe cel vechi, scurt.
+        currentToast?.cancel()
+        currentToast = Toast.makeText(this, msg, Toast.LENGTH_SHORT)
+        currentToast?.show()
+    }
 
     private fun rootLayout(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
@@ -1974,10 +1980,6 @@ class MainActivity : AppCompatActivity() {
                 val enabled = !store.displayRefreshAuto()
                 store.setDisplayRefreshAuto(enabled)
                 if (!enabled) resetDisplayRefreshRate()
-                toast(
-                    if (enabled) "Rată afișaj: Auto (după canal)"
-                    else "Rată afișaj: Oprit"
-                )
             }
         ),
         SettingRow(
@@ -1999,13 +2001,6 @@ class MainActivity : AppCompatActivity() {
                     ClassicLogic.LR_BUTTON_MODES.size
                 )
                 store.setLrButtonsIndex(next)
-                toast(
-                    if (next == 1) {
-                        "◀ ▶ în listă schimbă grupul"
-                    } else {
-                        "◀ ▶ în listă derulează rapid pe pagini"
-                    }
-                )
             }
         ),
         SettingRow(
@@ -2014,13 +2009,6 @@ class MainActivity : AppCompatActivity() {
             onLeftRight = {
                 val enabled = !store.reloadOnStart()
                 store.setReloadOnStart(enabled)
-                toast(
-                    if (enabled) {
-                        "Lista se reîncarcă automat la pornire și periodic"
-                    } else {
-                        "Reîncărcare automată oprită"
-                    }
-                )
                 if (enabled) syncPlaylistInBackground()
             }
         ),
@@ -2185,7 +2173,6 @@ class MainActivity : AppCompatActivity() {
         )
         store.setAspectModeIndex(next)
         playerView?.resizeMode = aspectResizeMode(next)
-        toast("Format imagine: ${ClassicLogic.aspectMode(next)}")
     }
 
     private fun resetDisplayRefreshRate() {
@@ -2334,10 +2321,6 @@ class MainActivity : AppCompatActivity() {
         if (channel != null && playingIndex >= 0) {
             loadChannelMedia(channel, position, playWhenReady)
         }
-        toast(
-            "Buffer: " +
-                ClassicLogic.bufferPreset(store.bufferPresetIndex()).label
-        )
     }
 
     private fun showAccountDialog() {
