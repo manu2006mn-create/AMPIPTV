@@ -138,3 +138,41 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
 }
+
+// Verifică secretele de semnare și numește exact secretul greșit printr-o
+// adnotare GitHub Actions, fără a expune vreo valoare.
+tasks.register("verifySigningSecrets") {
+    doLast {
+        if (System.getenv("CI") != "true") return@doLast
+        val ksPath = secretEnv("AMPIPTV_KEYSTORE_PATH")
+        val ks = ksPath?.let { file(it) }
+        if (ks == null || !ks.exists()) {
+            println("::error title=AMPIPTV secret gresit::AMPIPTV_KEYSTORE_BASE64 lipseste sau nu se decodeaza")
+            throw GradleException("AMPIPTV_KEYSTORE_BASE64 gresit")
+        }
+        val storePass = secretEnv("AMPIPTV_KEYSTORE_PASSWORD")
+        val alias = secretEnv("AMPIPTV_KEY_ALIAS")
+        val keyPass = secretEnv("AMPIPTV_KEY_PASSWORD")
+        val keyStore = java.security.KeyStore.getInstance("PKCS12")
+        try {
+            ks.inputStream().use { keyStore.load(it, storePass?.toCharArray()) }
+        } catch (e: Exception) {
+            println("::error title=AMPIPTV secret gresit::AMPIPTV_KEYSTORE_PASSWORD nu deschide keystore-ul")
+            throw GradleException("AMPIPTV_KEYSTORE_PASSWORD gresit")
+        }
+        if (alias == null || !keyStore.containsAlias(alias)) {
+            println("::error title=AMPIPTV secret gresit::AMPIPTV_KEY_ALIAS nu exista in keystore")
+            throw GradleException("AMPIPTV_KEY_ALIAS gresit")
+        }
+        try {
+            if (keyStore.getKey(alias, keyPass?.toCharArray()) == null) throw Exception("cheie lipsa")
+        } catch (e: Exception) {
+            println("::error title=AMPIPTV secret gresit::AMPIPTV_KEY_PASSWORD nu deschide cheia")
+            throw GradleException("AMPIPTV_KEY_PASSWORD gresit")
+        }
+        println("AMPIPTV signing: toate secretele verificate OK")
+    }
+}
+tasks.matching { it.name == "assembleRelease" }.configureEach {
+    dependsOn("verifySigningSecrets")
+}
