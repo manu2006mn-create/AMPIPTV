@@ -317,6 +317,28 @@ class ClassicLogicTest {
     }
 
     @Test
+    fun `url-ul virtual cu la fixeaza episodul si la media`() {
+        // Andersen 2026-12-31: `la` doar la JSON dădea episodul vechi
+        // la redirect; URL-ul media trebuie să poarte același `la`.
+        assertEquals(
+            "https://exemplu.ro/canal/povestitorul-andersen?token=abc" +
+                "&la=2026-12-31T13%3A47%3A32Z",
+            ClassicLogic.virtualUrlWithLa(
+                "https://exemplu.ro/canal/povestitorul-andersen?token=abc",
+                "2026-12-31T13:47:32Z"
+            )
+        )
+        assertEquals(
+            "https://exemplu.ro/canal/simsala-grimm" +
+                "?la=2026-12-31T13%3A47%3A32Z",
+            ClassicLogic.virtualUrlWithLa(
+                "https://exemplu.ro/canal/simsala-grimm",
+                "2026-12-31T13:47:32Z"
+            )
+        )
+    }
+
+    @Test
     fun `stanga dreapta schimba grupul circular cu favorite la final`() {
         val groups = listOf("General", "Sport", "Desene Animate")
         assertEquals(

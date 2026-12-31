@@ -94,6 +94,20 @@ object ClassicLogic {
         endSeconds != null && endSeconds > 0 &&
             positionSeconds >= endSeconds - 1
 
+    /**
+     * URL-ul canalului virtual cu momentul de program fixat (`la`).
+     * Același `la` trebuie folosit și la cererea JSON (offset), și la
+     * URL-ul media (redirect spre episod): altfel, la granița dintre
+     * episoade, JSON-ul dă episodul următor, dar redirectul evaluat
+     * „acum” dă tot episodul vechi și seek-ul cade în episodul greșit
+     * (Andersen pe Thomson, 2026-12-31: următorul episod nu pornea).
+     */
+    fun virtualUrlWithLa(url: String, laIso: String): String {
+        val separator = if (url.contains('?')) "&" else "?"
+        return url + separator + "la=" +
+            java.net.URLEncoder.encode(laIso, "UTF-8")
+    }
+
     fun virtualEndAction(
         isVirtualChannel: Boolean,
         playedSeconds: Long,

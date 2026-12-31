@@ -154,6 +154,11 @@ class MainActivity : AppCompatActivity() {
      *  înainte de genericul de final; null = fără sărit final. */
     private var virtualPlaybackEndMs: Long? = null
     private var virtualOutroRunnable: Runnable? = null
+    /** Momentul încărcării episodului virtual curent; anti-bucla
+     *  măsoară timpul real redat, nu poziția în fișier (intrarea
+     *  aproape de final nu e o eroare, dar nici nu trebuie să
+     *  mascheze o buclă de reîncărcări rapide). */
+    private var virtualLoadStartedAtMs = 0L
     private var playbackTimeoutRunnable: Runnable? = null
     private var playbackFailureDialogShown = false
     // Măsurare pornire: momentul pregătirii media, pentru log-ul
@@ -3226,7 +3231,16 @@ class MainActivity : AppCompatActivity() {
     private fun handlePlaybackEnded() {
         val channel = currentChannel() ?: return
         if (screen != Screen.TV) return
-        val playedSeconds = (player?.currentPosition ?: 0L) / 1000L
+        // Timp real de la încărcarea episodului, nu poziția în fișier:
+        // la intrarea aproape de final poziția e mare deși s-a redat
+        // puțin, iar o buclă de avansuri rapide ar trece neobservată.
+        val playedSeconds = if (channel.isVirtualChannel &&
+            virtualLoadStartedAtMs > 0L
+        ) {
+            (System.currentTimeMillis() - virtualLoadStartedAtMs) / 1000L
+        } else {
+            (player?.currentPosition ?: 0L) / 1000L
+        }
         val (action, nextCount) = ClassicLogic.virtualEndAction(
             channel.isVirtualChannel, playedSeconds, virtualQuickEndCount
         )
@@ -3343,26 +3357,29 @@ class MainActivity : AppCompatActivity() {
             schedulePlaybackTimeout()
             setSpinnerVisible(true)
             val generation = ++mediaLoadGeneration
+            // Momentul de program e fixat O DATĂ și folosit și la
+            // JSON (offset), și la URL-ul media (redirect spre
+            // episod). Înainte, `la` mergea doar la JSON: la granița
+            // dintre episoade redirectul evaluat „acum” dădea tot
+            // episodul vechi, cu seek-ul episodului următor, și
+            // următorul episod nu pornea (Andersen, 2026-12-31).
+            // La trecerea automată cerem programul de peste 2 secunde,
+            // ca serverul să dea episodul următor, nu cel care se
+            // termină; la pornire, momentul curent.
+            val laIso = java.text.SimpleDateFormat(
+                "yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US
+            ).apply {
+                timeZone = java.util.TimeZone.getTimeZone("UTC")
+            }.format(java.util.Date(
+                System.currentTimeMillis() +
+                    if (virtualAdvance) 2000L else 0L))
+            val mediaUrl = ClassicLogic.virtualUrlWithLa(channel.url, laIso)
             io.execute {
                 var endSeconds: Long? = null
                 val offsetSeconds = try {
-                    val separator = if (channel.url.contains('?')) "&" else "?"
-                    // La trecerea automată cerem programul de peste
-                    // 2 secunde, ca serverul să dea episodul următor,
-                    // nu tot episodul care tocmai se termină.
-                    val la = if (virtualAdvance) {
-                        "&la=" + java.net.URLEncoder.encode(
-                            java.text.SimpleDateFormat(
-                                "yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US
-                            ).apply {
-                                timeZone =
-                                    java.util.TimeZone.getTimeZone("UTC")
-                            }.format(java.util.Date(
-                                System.currentTimeMillis() + 2000L)),
-                            "UTF-8")
-                    } else ""
+                    val separator = if (mediaUrl.contains('?')) "&" else "?"
                     val json = java.net.URL(
-                        channel.url + separator + "format=json" + la
+                        mediaUrl + separator + "format=json"
                     ).openConnection().apply {
                         connectTimeout = 5_000
                         readTimeout = 5_000
@@ -3374,13 +3391,15 @@ class MainActivity : AppCompatActivity() {
                 } catch (_: Exception) {
                     null
                 }
-                virtualPlaybackEndMs = endSeconds?.times(1000L)
                 main.post {
                     if (generation != mediaLoadGeneration) return@post
                     if (currentChannel() != channel) return@post
+                    virtualPlaybackEndMs = endSeconds?.times(1000L)
+                    virtualLoadStartedAtMs = System.currentTimeMillis()
                     loadChannelMediaAt(
                         channel, (offsetSeconds ?: 0L) * 1000L,
-                        playWhenReady, subtitlesDisabled
+                        playWhenReady, subtitlesDisabled,
+                        mediaUrlOverride = mediaUrl
                     )
                     scheduleVirtualOutroCheck(channel)
                 }
@@ -3428,7 +3447,8 @@ class MainActivity : AppCompatActivity() {
         channel: Channel,
         startPositionMs: Long,
         playWhenReady: Boolean,
-        subtitlesDisabled: Boolean = false
+        subtitlesDisabled: Boolean = false,
+        mediaUrlOverride: String? = null
     ) {
         ensurePlayer()
         schedulePlaybackTimeout()
@@ -3440,7 +3460,8 @@ class MainActivity : AppCompatActivity() {
             prepareMedia(
                 channel,
                 subtitleUri = subtitleUrl?.let { Uri.parse(it) },
-                startPositionMs, playWhenReady, subtitlesDisabled
+                startPositionMs, playWhenReady, subtitlesDisabled,
+                mediaUrlOverride
             )
             return
         }
@@ -3486,7 +3507,8 @@ class MainActivity : AppCompatActivity() {
                 prepareMedia(
                     channel,
                     subtitleUri = shiftedUri ?: Uri.parse(subtitleUrl),
-                    startPositionMs, playWhenReady, subtitlesDisabled
+                    startPositionMs, playWhenReady, subtitlesDisabled,
+                    mediaUrlOverride
                 )
             }
         }
@@ -3497,7 +3519,8 @@ class MainActivity : AppCompatActivity() {
         subtitleUri: Uri?,
         startPositionMs: Long,
         playWhenReady: Boolean,
-        subtitlesDisabled: Boolean
+        subtitlesDisabled: Boolean,
+        mediaUrlOverride: String? = null
     ) {
         val exo = ensurePlayer()
         val headers = mutableMapOf<String, String>()
@@ -3512,7 +3535,9 @@ class MainActivity : AppCompatActivity() {
             .setDefaultRequestProperties(headers)
         channel.userAgent?.let { dataSource.setUserAgent(it) }
         val mediaItem = MediaItem.Builder()
-            .setUri(channel.url)
+            // La canalele virtuale URL-ul poartă `la` fixat, ca
+            // redirectul să dea același episod ca JSON-ul de offset.
+            .setUri(mediaUrlOverride ?: channel.url)
             .apply {
                 subtitleUri?.let { uri ->
                     setSubtitleConfigurations(
