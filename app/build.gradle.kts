@@ -31,11 +31,19 @@ android {
     // Aceeași cheie la fiecare build => update-urile se instalează direct,
     // fără conflict de semnătură și fără dezinstalare. Fără variabilele de
     // mediu (build local), cade pe cheia debug.
+    // Workflow-ul decodează keystore-ul în $RUNNER_TEMP/ampiptv-release.jks.
+    // ${{ runner.temp }} nu e disponibil în env: din workflow, deci calea
+    // din AMPIPTV_KEYSTORE_PATH poate ajunge goală; căutăm și în RUNNER_TEMP.
+    val releaseKeystore: java.io.File? = listOfNotNull(
+        System.getenv("AMPIPTV_KEYSTORE_PATH")?.takeIf { it.isNotBlank() },
+        System.getenv("RUNNER_TEMP")?.takeIf { it.isNotBlank() }
+            ?.let { "$it/ampiptv-release.jks" }
+    ).map { file(it) }.firstOrNull { it.exists() }
+
     signingConfigs {
         create("release") {
-            val keystorePath = System.getenv("AMPIPTV_KEYSTORE_PATH")
-            if (!keystorePath.isNullOrBlank()) {
-                storeFile = file(keystorePath)
+            if (releaseKeystore != null) {
+                storeFile = releaseKeystore
                 storeType = "PKCS12"
                 storePassword = System.getenv("AMPIPTV_KEYSTORE_PASSWORD")
                 keyAlias = System.getenv("AMPIPTV_KEY_ALIAS") ?: "ampiptv"
@@ -46,7 +54,7 @@ android {
 
     buildTypes {
         release {
-            signingConfig = if (System.getenv("AMPIPTV_KEYSTORE_PATH").isNullOrBlank()) {
+            signingConfig = if (releaseKeystore == null) {
                 signingConfigs.getByName("debug")
             } else {
                 signingConfigs.getByName("release")
