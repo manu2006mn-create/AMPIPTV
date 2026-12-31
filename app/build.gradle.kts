@@ -40,6 +40,14 @@ android {
             ?.let { "$it/ampiptv-release.jks" }
     ).map { file(it) }.firstOrNull { it.exists() }
 
+    println("AMPIPTV signing: keystore=" + (releaseKeystore?.absolutePath ?: "LIPSA") +
+        " envPath=" + (System.getenv("AMPIPTV_KEYSTORE_PATH") ?: "null") +
+        " runnerTemp=" + (System.getenv("RUNNER_TEMP") ?: "null") +
+        " ci=" + (System.getenv("CI") ?: "null"))
+    if (System.getenv("CI") == "true" && releaseKeystore == null) {
+        throw GradleException("Keystore-ul stabil de release lipseste in CI; refuz semnarea debug")
+    }
+
     signingConfigs {
         create("release") {
             if (releaseKeystore != null) {
