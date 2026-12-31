@@ -51,7 +51,21 @@ android {
             System.getenv("RUNNER_TEMP")?.takeIf { it.isNotBlank() }
                 ?.let { "$it/ampiptv-release.jks" }
         ).map { file(it) }.firstOrNull { it.exists() }
-        println("AMPIPTV signing (taskGraph): keystore=" + (ks?.absolutePath ?: "LIPSA"))
+        println("AMPIPTV signing (taskGraph): keystore=" + (ks?.absolutePath ?: "LIPSA") +
+            " storePassword=" + if (System.getenv("AMPIPTV_KEYSTORE_PASSWORD").isNullOrBlank()) "LIPSA" else "prezent" +
+            " keyAlias=" + if (System.getenv("AMPIPTV_KEY_ALIAS").isNullOrBlank()) "LIPSA" else "prezent" +
+            " keyPassword=" + if (System.getenv("AMPIPTV_KEY_PASSWORD").isNullOrBlank()) "LIPSA" else "prezent")
+        if (System.getenv("CI") == "true" &&
+            allTasks.any { it.name.contains("Release") }) {
+            val missing = listOf(
+                "AMPIPTV_KEYSTORE_PASSWORD", "AMPIPTV_KEY_ALIAS", "AMPIPTV_KEY_PASSWORD"
+            ).filter { System.getenv(it).isNullOrBlank() }
+            if (missing.isNotEmpty()) {
+                throw GradleException(
+                    "Secrete GitHub lipsa pentru semnarea stabila: " +
+                        missing.joinToString(", "))
+            }
+        }
         if (ks != null) {
             signingConfigs.getByName("release").apply {
                 storeFile = ks
