@@ -77,7 +77,9 @@ aprobă și pune lista din panou, iar aplicația primește lista automat.
   În fereastra PiP iOS
   arată doar imaginea, fără overlay-ul de subtitrare.
   Controalele suprapuse dispar după ~4 secunde și revin la atingere;
-  dublu-tap = fullscreen; mini-player jos la revenirea în listă
+  dublu-tap = fullscreen; volum integrat cu slider + mute sub video
+  și în fullscreen (memorat, separat de tastele fizice); mini-player
+  jos la revenirea în listă
   (redarea continuă, programul curent afișat, atingerea redeschide
   playerul)
 - Actualizare: verificare tăcută la pornire și manuală din Setări; dacă

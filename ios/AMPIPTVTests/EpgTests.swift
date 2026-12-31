@@ -145,5 +145,9 @@ final class EpgTests: XCTestCase {
             current: 5, by: -10, duration: 6000), 0)
         XCTAssertEqual(PlaybackController.seekTarget(
             current: 5995, by: 10, duration: 6000), 5999.5)
+        // Volumul integrat rămâne mereu între 0 și 1.
+        XCTAssertEqual(PlaybackController.clampedVolume(0.5), 0.5)
+        XCTAssertEqual(PlaybackController.clampedVolume(-0.2), 0)
+        XCTAssertEqual(PlaybackController.clampedVolume(1.4), 1)
     }
 }

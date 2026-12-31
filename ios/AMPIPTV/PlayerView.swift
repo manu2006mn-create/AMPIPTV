@@ -46,6 +46,11 @@ final class PlaybackController: NSObject, ObservableObject {
     /// ieșire/reintrare în aplicație.
     @Published private(set) var isLoadingStream = false
     @Published private(set) var playbackErrorMessage: String?
+    /// Volumul integrat al playerului (0...1), separat de volumul
+    /// fizic al iPhone-ului: sliderul din player îl ridică/coboară,
+    /// butonul de difuzor pune mute. Memorate între porniri.
+    @Published private(set) var volume: Float = 1
+    @Published private(set) var isMuted = false
 
     /// Există vreo subtitrare de ales (externă sau din stream)?
     var hasSubtitleOptions: Bool {
@@ -111,6 +116,12 @@ final class PlaybackController: NSObject, ObservableObject {
 
     override init() {
         super.init()
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: "playerVolume") != nil {
+            volume = Self.clampedVolume(
+                defaults.float(forKey: "playerVolume"))
+        }
+        isMuted = defaults.bool(forKey: "playerMuted")
         configureAudioSession(activate: false)
         setUpRemoteCommands()
         setUpNotifications()
@@ -201,6 +212,8 @@ final class PlaybackController: NSObject, ObservableObject {
         } else {
             let avPlayer = AVPlayer(playerItem: item)
             avPlayer.automaticallyWaitsToMinimizeStalling = true
+            avPlayer.volume = volume
+            avPlayer.isMuted = isMuted
             player = avPlayer
             observePlayerStatus(avPlayer)
             installSubtitleTimeObserver(on: avPlayer)
@@ -256,6 +269,41 @@ final class PlaybackController: NSObject, ObservableObject {
         } else {
             resume()
         }
+    }
+
+    /// Volum valid pentru AVPlayer: mereu între 0 și 1.
+    static func clampedVolume(_ value: Float) -> Float {
+        min(1, max(0, value))
+    }
+
+    /// Sliderul de volum din player. Mișcarea lui scoate mute-ul,
+    /// ca la aplicațiile de video cunoscute.
+    func setVolume(_ newVolume: Float) {
+        volume = Self.clampedVolume(newVolume)
+        if volume > 0 { isMuted = false }
+        applyVolume()
+        UserDefaults.standard.set(volume, forKey: "playerVolume")
+        UserDefaults.standard.set(isMuted, forKey: "playerMuted")
+    }
+
+    /// Butonul de difuzor: mute / revenire la volumul anterior.
+    /// Dacă volumul era 0, revenirea îl pune la jumătate, altfel
+    /// apăsarea n-ar produce niciun sunet.
+    func toggleMute() {
+        if isMuted || volume == 0 {
+            isMuted = false
+            if volume == 0 { volume = 0.5 }
+        } else {
+            isMuted = true
+        }
+        applyVolume()
+        UserDefaults.standard.set(volume, forKey: "playerVolume")
+        UserDefaults.standard.set(isMuted, forKey: "playerMuted")
+    }
+
+    private func applyVolume() {
+        player?.volume = volume
+        player?.isMuted = isMuted
     }
 
     /// Player într-o stare moartă: fără item, item picat sau eroare
@@ -1329,6 +1377,60 @@ struct ExternalSubtitleOverlay: View {
 /// resetează, istoricul se notează). La minimizare redarea NU se
 /// oprește: continuă în mini-player; PiP + audio fundal + dublu-tap
 /// fullscreen rămân ca înainte.
+/// Controlul de volum integrat: buton difuzor (mute) + slider.
+/// Același în ecranul canalului și în fullscreen; volumul e al
+/// playerului, tastele fizice ale iPhone-ului rămân separate.
+struct VolumeControlView: View {
+    @ObservedObject var playback: PlaybackController
+    /// Pe video (fullscreen) fundalul e închis translucid; sub video
+    /// folosește suprafața temei.
+    var onVideo = false
+
+    private var speakerIcon: String {
+        if playback.isMuted || playback.volume == 0 {
+            return "speaker.slash.fill"
+        }
+        return playback.volume < 0.5
+            ? "speaker.wave.1.fill" : "speaker.wave.2.fill"
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button {
+                playback.toggleMute()
+            } label: {
+                Image(systemName: speakerIcon)
+                    .font(.title3)
+                    .foregroundStyle(Theme.silver)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(playback.isMuted
+                                ? "Pornește sunetul" : "Oprește sunetul")
+            Slider(
+                value: Binding(
+                    get: { Double(playback.isMuted ? 0 : playback.volume) },
+                    set: { playback.setVolume(Float($0)) }),
+                in: 0...1)
+                .tint(Theme.accent)
+                .accessibilityLabel("Volum")
+            Text("\(Int(((playback.isMuted ? 0 : playback.volume) * 100).rounded()))%")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(Theme.silver)
+                .frame(width: 42, alignment: .trailing)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(onVideo ? Color.black.opacity(0.55) : Theme.pill))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(Theme.silverBorder, lineWidth: 1))
+    }
+}
+
 struct PlayerView: View {
     @EnvironmentObject var app: AppState
     @Environment(\.dismiss) private var dismiss
@@ -1379,6 +1481,7 @@ struct PlayerView: View {
                         channelHeader
                         programmeLine
                         actionBar
+                        VolumeControlView(playback: playback)
                         // Filmele din catalog nu au ghid TV: fără
                         // secțiune Program/„Program indisponibil”.
                         if isLive {
@@ -2341,6 +2444,9 @@ struct FullscreenPlayerView: View {
                     }
                 }
                 Spacer(minLength: 0)
+                VolumeControlView(playback: playback, onVideo: true)
+                    .frame(maxWidth: 420)
+                    .padding(.bottom, 10)
                 HStack(spacing: 18) {
                     if !playback.isLoadingStream,
                        let duration = playback.durationSeconds, duration > 0,
