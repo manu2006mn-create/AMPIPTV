@@ -182,6 +182,26 @@ android {
         }
     }
 
+    // Numele APK-ului legacy universal trebuie să fie clar și să nu conțină
+    // „universal”, ca pasul de redenumire din workflow-ul existent să nu-l
+    // suprascrie peste AMPIPTV-universal.apk. Split-urile legacy primesc
+    // nume proprii, fără sufixul ABI complet, din același motiv.
+    applicationVariants.configureEach {
+        if (flavorName == "legacy") {
+            outputs.configureEach {
+                val abi = filters
+                    .firstOrNull { it.filterType == com.android.build.OutputFile.ABI }
+                    ?.identifier
+                outputFileName = when (abi) {
+                    null -> "AMPIPTV-legacy.apk"
+                    "arm64-v8a" -> "AMPIPTV-legacy-arm64.apk"
+                    "armeabi-v7a" -> "AMPIPTV-legacy-arm.apk"
+                    else -> "AMPIPTV-legacy-$abi.apk"
+                }
+            }
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -204,28 +224,6 @@ dependencies {
 
 
 
-// Numele APK-ului legacy universal trebuie să fie clar și să nu conțină
-// „universal”, ca pasul de redenumire din workflow-ul existent să nu-l
-// suprascrie peste AMPIPTV-universal.apk. Split-urile legacy primesc nume
-// proprii, fără sufixul ABI complet, din același motiv.
-androidComponents {
-    onVariants(selector().withFlavor("device" to "legacy")) { variant ->
-        variant.outputs.forEach { output ->
-            val abi = output.filters
-                .firstOrNull { it.filterType == com.android.build.api.variant.FilterConfiguration.FilterType.ABI }
-                ?.identifier
-            output.outputFileName.set(
-                when (abi) {
-                    null -> "AMPIPTV-legacy.apk"
-                    "arm64-v8a" -> "AMPIPTV-legacy-arm64.apk"
-                    "armeabi-v7a" -> "AMPIPTV-legacy-arm.apk"
-                    else -> "AMPIPTV-legacy-$abi.apk"
-                }
-            )
-        }
-    }
-}
-
 // Workflow-ul existent (pe care nu-l putem edita din conector) caută
 // APK-urile în app/build/outputs/apk/release/*.apk. Cu flavor-uri, AGP le
 // pune în apk/standard/release și apk/legacy/release, deci le colectăm
@@ -233,28 +231,13 @@ androidComponents {
 // distincte între variante, deci nu se suprascriu.
 val collectReleaseApks = tasks.register<org.gradle.api.tasks.Copy>("collectReleaseApks") {
     from(
-        layout.buildDirectory.dir("outputs/apk/standard/release"),
-        layout.buildDirectory.dir("outputs/apk/legacy/release")
+        "build/outputs/apk/standard/release",
+        "build/outputs/apk/legacy/release"
     )
     include("*.apk")
-    into(layout.buildDirectory.dir("outputs/apk/release"))
+    into("build/outputs/apk/release")
 }
 
 tasks.matching { it.name == "assembleRelease" }.configureEach {
     finalizedBy(collectReleaseApks)
-}
-
-// Workflow-ul rulează `gradle testDebugUnitTest`. Cu flavor-uri, task-urile
-// reale sunt pe variantă; creăm aliasul doar dacă AGP nu l-a creat deja.
-afterEvaluate {
-    if (tasks.findByName("testDebugUnitTest") == null) {
-        tasks.register("testDebugUnitTest") {
-            group = "verification"
-            description = "Rulează testele unitare debug pentru toate variantele."
-            dependsOn(
-                "testStandardDebugUnitTest",
-                "testLegacyDebugUnitTest"
-            )
-        }
-    }
 }
