@@ -423,7 +423,7 @@ class ClassicLogicTest {
         assertEquals("Normal", ClassicLogic.aspectMode(0))
         assertEquals("Umple ecranul", ClassicLogic.aspectMode(1))
         assertEquals("Zoom", ClassicLogic.aspectMode(99))
-        assertEquals("Albastru deschis", ClassicLogic.epgTextColor(0).label)
+        assertEquals("Galben deschis", ClassicLogic.epgTextColor(0).label)
         assertTrue(ClassicLogic.EPG_TEXT_COLORS.all { it.argb != 0 })
     }
 

@@ -1,23 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Rânduri plate canale/grupuri/setări: închis, focus albastru + contur argintiu. -->
+<!-- Rânduri plate canale/grupuri/setări: închis, transparent incolor, focus gri discret. -->
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:state_focused="true">
         <shape android:shape="rectangle">
             <corners android:radius="14dp" />
-            <solid android:color="#17457E" />
-            <stroke android:width="3dp" android:color="#C9D6E8" />
+            <solid android:color="#66464646" />
+            <stroke android:width="3dp" android:color="#E8E8E8" />
         </shape>
     </item>
     <item android:state_pressed="true">
         <shape android:shape="rectangle">
             <corners android:radius="14dp" />
-            <solid android:color="#12365F" />
+            <solid android:color="#80505050" />
         </shape>
     </item>
     <item>
         <shape android:shape="rectangle">
             <corners android:radius="14dp" />
-            <solid android:color="#0A1626" />
+            <solid android:color="#00000000" />
         </shape>
     </item>
 </selector>

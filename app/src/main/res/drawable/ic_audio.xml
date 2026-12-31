@@ -3,6 +3,6 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp"
     android:viewportWidth="24" android:viewportHeight="24">
-    <path android:fillColor="#C9D6E8"
+    <path android:fillColor="#E8E8E8"
         android:pathData="M3,9 V15 H7 L12,20 V4 L7,9 Z M16.5,8.6 C17.8,9.5 18.5,10.7 18.5,12 C18.5,13.3 17.8,14.5 16.5,15.4 L15.4,13.9 C16.2,13.3 16.6,12.7 16.6,12 C16.6,11.3 16.2,10.7 15.4,10.1 Z M19,6 C20.9,7.4 22,9.5 22,12 C22,14.5 20.9,16.6 19,18 L17.9,16.5 C19.3,15.4 20.1,13.8 20.1,12 C20.1,10.2 19.3,8.6 17.9,7.5 Z" />
 </vector>
