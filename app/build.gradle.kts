@@ -46,7 +46,7 @@ android {
         minSdk = 24
         targetSdk = 35
         versionCode = 19
-        versionName = "1.3.8"
+        versionName = "1.3.9"
     }
 
     buildFeatures {

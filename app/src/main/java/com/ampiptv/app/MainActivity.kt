@@ -189,13 +189,10 @@ class MainActivity : AppCompatActivity() {
     private var infoProgressFill: View? = null
     private var infoProgressRest: View? = null
     private var numberJumpView: TextView? = null
-    // Bara verticală de volum, în stânga ecranului, ca în clasic.
-    private var volumeBar: View? = null
-    private var volumeFill: View? = null
-    private var volumeLabel: TextView? = null
-    private val hideVolumeRunnable = Runnable {
-        volumeBar?.visibility = View.GONE
-    }
+    // Volum: DOAR volumul de sistem al televizorului
+    // (AudioManager.STREAM_MUSIC), fără volum separat al playerului și
+    // fără bară proprie — televizorul își arată singur bara, o singură
+    // dată. Bara noastră + OSD-ul TV apăreau amândouă pe Thomson.
     // Sus/Jos ținut apăsat pe imagine = volum; scurt = canal.
     private var upDownPendingKey = 0
     private var upDownLongFired = false
@@ -319,6 +316,9 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Tastele VOL ale telecomenzii controlează volumul media al
+        // sistemului (STREAM_MUSIC) — singurul volum al aplicației.
+        setVolumeControlStream(AudioManager.STREAM_MUSIC)
         store = Store(this)
         favorites = store.favorites()
         accent = ClassicLogic.themeShade(store.themeShadeIndex()).accentArgb
@@ -1467,58 +1467,12 @@ class MainActivity : AppCompatActivity() {
         numberJumpView = numberView
         frame.addView(numberView)
 
-        frame.addView(buildVolumeBar())
         frame.addView(buildInfoBar())
         setContentView(frame)
         frame.isFocusable = true
         frame.isFocusableInTouchMode = false
         frame.requestFocus()
         updateClock()
-    }
-
-    /**
-     * Bara verticală de volum în stânga ecranului, ca în Smart IPTV
-     * clasic: apare la Sus/Jos ținut apăsat sau la tastele VOL/mute,
-     * arată procentul și dispare singură după ~2,5 secunde.
-     */
-    private fun buildVolumeBar(): View {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setBackgroundColor(Color.argb(145, 0, 0, 0))
-            setPadding(dp(12), dp(14), dp(12), dp(14))
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER_VERTICAL or Gravity.START
-            ).apply { setMargins(dp(22), 0, 0, 0) }
-            visibility = View.GONE
-        }
-        val labelView = label("0%", 18f, textMain, bold = true).apply {
-            gravity = Gravity.CENTER
-        }
-        box.addView(labelView)
-        val track = FrameLayout(this).apply {
-            setBackgroundColor(Color.argb(90, 255, 255, 255))
-            layoutParams = LinearLayout.LayoutParams(dp(14), dp(260)).apply {
-                setMargins(0, dp(10), 0, dp(10))
-                gravity = Gravity.CENTER_HORIZONTAL
-            }
-        }
-        val fill = View(this).apply {
-            setBackgroundColor(accent)
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, Gravity.BOTTOM)
-        }
-        track.addView(fill)
-        box.addView(track)
-        box.addView(label("Volum", 14f, textDim).apply {
-            gravity = Gravity.CENTER
-        })
-        volumeBar = box
-        volumeFill = fill
-        volumeLabel = labelView
-        return box
     }
 
     /** Procentul curent al volumului media al sistemului. */
@@ -1529,22 +1483,10 @@ class MainActivity : AppCompatActivity() {
         return (audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 + max / 2) / max
     }
 
-    /** Arată bara verticală cu procentul dat; dispare singură. */
-    private fun showVolumeBar(percent: Int) {
-        val clamped = percent.coerceIn(0, 100)
-        volumeLabel?.text = "$clamped%"
-        (volumeFill?.layoutParams as? FrameLayout.LayoutParams)?.height =
-            dp(260) * clamped / 100
-        volumeFill?.setBackgroundColor(accent)
-        volumeBar?.visibility = View.VISIBLE
-        volumeBar?.requestLayout()
-        main.removeCallbacks(hideVolumeRunnable)
-        main.postDelayed(hideVolumeRunnable, VOLUME_BAR_MS)
-    }
-
     /**
-     * Ridică/coboară volumul sistemului cu pași de 5% și arată bara.
-     * Pe Fire TV/Android TV volumul media e cel auzit din aplicație.
+     * Ridică/coboară DOAR volumul de sistem (STREAM_MUSIC) cu pași
+     * de 5%. FLAG_SHOW_UI lasă televizorul să-și arate singura bară;
+     * aplicația nu desenează una proprie, ca să nu apară două.
      */
     private fun adjustVolumeBySteps(steps: Int) {
         if (steps == 0) return
@@ -1554,16 +1496,16 @@ class MainActivity : AppCompatActivity() {
             currentVolumePercent(audio), steps)
         audio.setStreamVolume(
             AudioManager.STREAM_MUSIC,
-            RemoteLogic.volumeIndexForPercent(targetPercent, max), 0)
-        showVolumeBar(currentVolumePercent(audio))
+            RemoteLogic.volumeIndexForPercent(targetPercent, max),
+            AudioManager.FLAG_SHOW_UI)
     }
 
     /** Tasta mute de pe telecomandă: oprește/pornește sunetul. */
     private fun toggleVolumeMute() {
         val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         audio.adjustStreamVolume(
-            AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, 0)
-        showVolumeBar(currentVolumePercent(audio))
+            AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE,
+            AudioManager.FLAG_SHOW_UI)
     }
 
     /**
@@ -3223,6 +3165,9 @@ class MainActivity : AppCompatActivity() {
             .setSeekBackIncrementMs(10_000L)
             .setSeekForwardIncrementMs(10_000L)
             .build()
+        // Fără volum separat al playerului: mereu 100% intern, nivelul
+        // auzit e doar volumul de sistem al televizorului.
+        exo.volume = 1f
         exo.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 updateKeepScreenOn()
@@ -4441,7 +4386,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         // Sus/Jos pe imagine: apăsare scurtă = canal sus/jos (la
-        // eliberare), ținut apăsat = volum sus/jos cu bara verticală,
+        // eliberare), ținut apăsat = volum de sistem sus/jos,
         // repetat cât tasta rămâne apăsată. În panouri Sus/Jos
         // navighează normal, fără întârziere.
         if ((key == KeyEvent.KEYCODE_DPAD_UP ||
@@ -5238,7 +5183,6 @@ class MainActivity : AppCompatActivity() {
         private const val OK_LONG_PRESS_MS = 600L
         private const val UP_DOWN_LONG_PRESS_MS = 450L
         private const val VOLUME_REPEAT_MS = 180L
-        private const val VOLUME_BAR_MS = 2_500L
         private const val PLAYBACK_TIMEOUT_MS = 25_000L
         private const val ALL_GROUP_INDEX = -1
         private const val ALL_CHANNELS_TITLE = "Toate canalele"
