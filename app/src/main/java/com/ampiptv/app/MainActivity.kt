@@ -3253,7 +3253,8 @@ class MainActivity : AppCompatActivity() {
         }
         if (playbackRetryCount < 1) {
             playbackRetryCount++
-            toast("Nu a pornit încă, reîncerc o dată…")
+            // Reîncercare internă, fără toast repetat peste imagine;
+            // spinner-ul arată încărcarea.
             setSpinnerVisible(true)
             loadChannelMedia(
                 channel,
@@ -4215,6 +4216,14 @@ class MainActivity : AppCompatActivity() {
                 okPressPending = false
                 okLongFired = false
             }
+            return true
+        }
+
+        // Repetările OK (tasta ținută apăsată) nu activează nimic în
+        // lanț: o apăsare = o singură acțiune, următoarea cere apăsare nouă.
+        if (isOkKey(key) && event.action == KeyEvent.ACTION_DOWN &&
+            event.repeatCount > 0 && !okPressPending
+        ) {
             return true
         }
 
