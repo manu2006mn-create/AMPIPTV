@@ -21,6 +21,7 @@ import android.text.TextWatcher
 import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.WindowManager
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
@@ -318,8 +319,16 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onPause() {
+        // În fundal nu ținem ecranul treaz; la revenire se reface
+        // dacă redarea continuă.
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
+        updateKeepScreenOn()
         val apk = pendingUpdateApk
         if (apk != null && canInstallPackages()) {
             pendingUpdateApk = null
@@ -3074,11 +3083,17 @@ class MainActivity : AppCompatActivity() {
             .build()
         val exo = ExoPlayer.Builder(this)
             .setLoadControl(loadControl)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .setSeekBackIncrementMs(10_000L)
             .setSeekForwardIncrementMs(10_000L)
             .build()
         exo.addListener(object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                updateKeepScreenOn()
+            }
+
             override fun onPlaybackStateChanged(playbackState: Int) {
+                updateKeepScreenOn()
                 when (playbackState) {
                     Player.STATE_BUFFERING -> setSpinnerVisible(true)
                     Player.STATE_READY -> {
@@ -3171,6 +3186,7 @@ class MainActivity : AppCompatActivity() {
     private fun togglePlayPause() {
         val exo = player ?: return
         exo.playWhenReady = !exo.playWhenReady
+        updateKeepScreenOn()
         toast(if (exo.playWhenReady) "Redare" else "Pauză")
         if (overlay == Overlay.NONE) showInfoBar()
     }
@@ -3535,6 +3551,29 @@ class MainActivity : AppCompatActivity() {
         )
         exo.prepare()
         exo.playWhenReady = playWhenReady
+        updateKeepScreenOn()
+    }
+
+    /**
+     * Ține ecranul treaz cât se redă video, ca screensaverul
+     * Fire TV/Android TV să nu intre peste imagine (ceasul jos-dreapta
+     * din poza lui Manu era screensaverul sistemului, nu overlay-ul
+     * nostru, care e sus-stânga și dispare după 4 secunde). La
+     * pauză/final/ieșire flag-ul se scoate.
+     */
+    private fun updateKeepScreenOn() {
+        val exo = player
+        val keep = exo != null && ClassicLogic.shouldKeepScreenOn(
+            hasChannel = currentChannel() != null,
+            playWhenReady = exo.playWhenReady,
+            playbackState = exo.playbackState
+        )
+        if (keep) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        playerView?.keepScreenOn = keep
     }
 
     /** Eticheta reglajului de sincronizare, fără ambiguitate. */
@@ -3807,6 +3846,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun releasePlayer() {
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        playerView?.keepScreenOn = false
         prefetchGeneration++
         cancelAdaptiveRamp()
         main.removeCallbacks(hideInfoRunnable)

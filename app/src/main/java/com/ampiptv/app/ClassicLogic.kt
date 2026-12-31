@@ -521,7 +521,7 @@ object ClassicLogic {
         for (line in lines) {
             when {
                 line.startsWith("#EXT-X-STREAM-INF", ignoreCase = true) -> {
-                    pendingBandwidth = Regex("(?i)BANDWIDTH=(\d+)")
+                    pendingBandwidth = Regex("(?i)BANDWIDTH=(\\d+)")
                         .find(line)?.groupValues?.get(1)?.toLongOrNull()
                 }
                 line.startsWith("#") -> Unit
@@ -608,6 +608,20 @@ object ClassicLogic {
         intervalMs: Long
     ): Boolean = enabled &&
         (lastReloadMs <= 0L || nowMs - lastReloadMs >= intervalMs)
+
+    /**
+     * Ecranul rămâne treaz cât timp se redă video (sau se încarcă
+     * pentru redare): fără asta, screensaverul Fire TV intră peste
+     * imagine deși canalul continuă să funcționeze (bug raportat de
+     * Manu). La pauză/final/fără canal, comportamentul normal revine.
+     * [playbackState]: 2 = buffering, 3 = ready (Player.STATE_*).
+     */
+    fun shouldKeepScreenOn(
+        hasChannel: Boolean,
+        playWhenReady: Boolean,
+        playbackState: Int
+    ): Boolean = hasChannel && playWhenReady &&
+        (playbackState == 2 || playbackState == 3)
 
     /** Indexul ultimului canal memorat în listă, sau -1 dacă nu mai există. */
     fun indexOfKey(channels: List<Channel>, key: String?): Int {

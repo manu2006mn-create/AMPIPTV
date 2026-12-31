@@ -417,4 +417,16 @@ class ClassicLogicTest {
         assertEquals("Albastru deschis", ClassicLogic.epgTextColor(0).label)
         assertTrue(ClassicLogic.EPG_TEXT_COLORS.all { it.argb != 0 })
     }
+
+    @Test
+    fun `ecranul ramane treaz doar cat se reda video`() {
+        // 2 = buffering, 3 = ready: screensaverul nu intră peste imagine.
+        assertTrue(ClassicLogic.shouldKeepScreenOn(true, true, 3))
+        assertTrue(ClassicLogic.shouldKeepScreenOn(true, true, 2))
+        // Pauză, final/idle sau fără canal: comportament normal.
+        assertFalse(ClassicLogic.shouldKeepScreenOn(true, false, 3))
+        assertFalse(ClassicLogic.shouldKeepScreenOn(true, true, 4))
+        assertFalse(ClassicLogic.shouldKeepScreenOn(true, true, 1))
+        assertFalse(ClassicLogic.shouldKeepScreenOn(false, true, 3))
+    }
 }
