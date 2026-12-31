@@ -45,8 +45,8 @@ android {
         applicationId = "com.ampiptv.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 13
-        versionName = "1.3.2"
+        versionCode = 14
+        versionName = "1.3.3"
     }
 
     // APK-uri separate pe arhitectură: mai mici la descărcare pe Fire TV
@@ -118,6 +118,16 @@ android {
 
     signingConfigs {
         create("release") {
+            // Compatibilitate instalatori vechi (Thomson Android TV 9 /
+            // UnionTV): fără semnătură v1 (JAR), instalatorul dă
+            // „problemă la analizarea pachetului” deși minSdk e acoperit.
+            // AGP dezactivează v1 implicit când minSdk >= 24, deci îl
+            // forțăm explicit, împreună cu v2; v3/v4 rămân oprite pentru
+            // compatibilitate maximă (Fire TV acceptă v1+v2 fără probleme).
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = false
+            enableV4Signing = false
             if (releaseKeystore != null) {
                 storeFile = releaseKeystore
                 storeType = "PKCS12"
@@ -159,4 +169,22 @@ dependencies {
     implementation("com.google.zxing:core:3.5.3")
 
     testImplementation("junit:junit:4.13.2")
+}
+
+// Copie cu nume clar pentru televizoarele Android TV 9 vechi
+// (AMPIPTV-androidtv9.apk): același APK universal semnat v1+v2, publicat
+// de workflow ca link separat, fără a schimba varianta principală Fire TV.
+tasks.register("copyAndroidTv9Apk") {
+    doLast {
+        val dir = layout.buildDirectory.dir("outputs/apk/release").get().asFile
+        val universal = dir.listFiles()
+            ?.firstOrNull { it.name.contains("universal") && it.extension == "apk" }
+        if (universal != null) {
+            universal.copyTo(java.io.File(dir, "AMPIPTV-androidtv9.apk"), overwrite = true)
+            println("AMPIPTV-androidtv9.apk copiat din " + universal.name)
+        }
+    }
+}
+tasks.named("assembleRelease") {
+    finalizedBy("copyAndroidTv9Apk")
 }
