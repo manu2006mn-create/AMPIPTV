@@ -21,6 +21,22 @@ fun secretEnv(name: String): String? {
 fun signingKeyPassword(): String? =
     secretEnv("AMPIPTV_KEYSTORE_PASSWORD") ?: secretEnv("AMPIPTV_KEY_PASSWORD")
 
+// Diagnostic CI: dacă build-ul pică, publică eroarea ca adnotare GitHub
+// (::error::), vizibilă prin API fără acces la loguri. Fără secrete: doar
+// mesajele excepțiilor, trunchiate.
+gradle.buildFinished {
+    val failure = this.failure
+    if (failure != null && System.getenv("CI") == "true") {
+        val chain = generateSequence(failure as Throwable?) { it.cause }
+            .mapNotNull { it.message?.replace(Regex("\\s+"), " ")?.trim() }
+            .filter { it.isNotEmpty() }
+            .take(4)
+            .joinToString(" <- ")
+            .take(900)
+        println("::error title=AMPIPTV build failure::$chain")
+    }
+}
+
 android {
     namespace = "com.ampiptv.app"
     compileSdk = 35
