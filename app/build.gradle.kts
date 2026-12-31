@@ -174,9 +174,10 @@ dependencies {
 // Copie cu nume clar pentru televizoarele Android TV 9 vechi
 // (AMPIPTV-androidtv9.apk): același APK universal semnat v1+v2, publicat
 // de workflow ca link separat, fără a schimba varianta principală Fire TV.
+val releaseApkDir = layout.buildDirectory.dir("outputs/apk/release")
 tasks.register("copyAndroidTv9Apk") {
     doLast {
-        val dir = layout.buildDirectory.dir("outputs/apk/release").get().asFile
+        val dir = releaseApkDir.get().asFile
         val universal = dir.listFiles()
             ?.firstOrNull { it.name.contains("universal") && it.extension == "apk" }
         if (universal != null) {
