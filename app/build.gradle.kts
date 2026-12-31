@@ -52,9 +52,9 @@ android {
                 ?.let { "$it/ampiptv-release.jks" }
         ).map { file(it) }.firstOrNull { it.exists() }
         println("AMPIPTV signing (taskGraph): keystore=" + (ks?.absolutePath ?: "LIPSA") +
-            " storePassword=" + if (System.getenv("AMPIPTV_KEYSTORE_PASSWORD").isNullOrBlank()) "LIPSA" else "prezent" +
+            " storePassword=" + if (System.getenv("AMPIPTV_KEYSTORE_PASSWORD")?.trim().isNullOrBlank()) "LIPSA" else "prezent" +
             " keyAlias=" + if (System.getenv("AMPIPTV_KEY_ALIAS").isNullOrBlank()) "LIPSA" else "prezent" +
-            " keyPassword=" + if (System.getenv("AMPIPTV_KEY_PASSWORD").isNullOrBlank()) "LIPSA" else "prezent")
+            " keyPassword=" + if (System.getenv("AMPIPTV_KEY_PASSWORD")?.trim().isNullOrBlank()) "LIPSA" else "prezent")
         if (System.getenv("CI") == "true" &&
             allTasks.any { it.name.contains("Release") }) {
             val missing = listOf(
@@ -70,9 +70,9 @@ android {
             signingConfigs.getByName("release").apply {
                 storeFile = ks
                 storeType = "PKCS12"
-                storePassword = System.getenv("AMPIPTV_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("AMPIPTV_KEY_ALIAS") ?: "ampiptv"
-                keyPassword = System.getenv("AMPIPTV_KEY_PASSWORD")
+                storePassword = System.getenv("AMPIPTV_KEYSTORE_PASSWORD")?.trim()
+                keyAlias = System.getenv("AMPIPTV_KEY_ALIAS")?.trim()?.takeIf { it.isNotBlank() } ?: "ampiptv"
+                keyPassword = System.getenv("AMPIPTV_KEY_PASSWORD")?.trim()
             }
             buildTypes.getByName("release").signingConfig =
                 signingConfigs.getByName("release")
@@ -88,9 +88,9 @@ android {
             if (releaseKeystore != null) {
                 storeFile = releaseKeystore
                 storeType = "PKCS12"
-                storePassword = System.getenv("AMPIPTV_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("AMPIPTV_KEY_ALIAS") ?: "ampiptv"
-                keyPassword = System.getenv("AMPIPTV_KEY_PASSWORD")
+                storePassword = System.getenv("AMPIPTV_KEYSTORE_PASSWORD")?.trim()
+                keyAlias = System.getenv("AMPIPTV_KEY_ALIAS")?.trim()?.takeIf { it.isNotBlank() } ?: "ampiptv"
+                keyPassword = System.getenv("AMPIPTV_KEY_PASSWORD")?.trim()
             }
         }
     }
