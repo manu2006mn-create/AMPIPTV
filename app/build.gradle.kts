@@ -126,8 +126,6 @@ android {
             // compatibilitate maximă (Fire TV acceptă v1+v2 fără probleme).
             enableV1Signing = true
             enableV2Signing = true
-            enableV3Signing = false
-            enableV4Signing = false
             if (releaseKeystore != null) {
                 storeFile = releaseKeystore
                 storeType = "PKCS12"
