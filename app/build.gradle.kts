@@ -40,12 +40,33 @@ android {
             ?.let { "$it/ampiptv-release.jks" }
     ).map { file(it) }.firstOrNull { it.exists() }
 
-    println("AMPIPTV signing: keystore=" + (releaseKeystore?.absolutePath ?: "LIPSA") +
-        " envPath=" + (System.getenv("AMPIPTV_KEYSTORE_PATH") ?: "null") +
-        " runnerTemp=" + (System.getenv("RUNNER_TEMP") ?: "null") +
-        " ci=" + (System.getenv("CI") ?: "null"))
-    if (System.getenv("CI") == "true" && releaseKeystore == null) {
-        throw GradleException("Keystore-ul stabil de release lipseste in CI; refuz semnarea debug")
+    // ATENȚIE: workflow-ul rulează testele Gradle ÎNAINTE de decodarea
+    // keystore-ului, deci la configurare fișierul poate lipsi încă.
+    // Recitim calea la execuția task-urilor (după decodare) și abia atunci
+    // completăm signingConfig-ul release; în CI, lipsa lui oprește build-ul
+    // ca să nu publicăm din greșeală o semnătură debug temporară.
+    gradle.taskGraph.whenReady {
+        val ks = listOfNotNull(
+            System.getenv("AMPIPTV_KEYSTORE_PATH")?.takeIf { it.isNotBlank() },
+            System.getenv("RUNNER_TEMP")?.takeIf { it.isNotBlank() }
+                ?.let { "$it/ampiptv-release.jks" }
+        ).map { file(it) }.firstOrNull { it.exists() }
+        println("AMPIPTV signing (taskGraph): keystore=" + (ks?.absolutePath ?: "LIPSA"))
+        if (ks != null) {
+            signingConfigs.getByName("release").apply {
+                storeFile = ks
+                storeType = "PKCS12"
+                storePassword = System.getenv("AMPIPTV_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("AMPIPTV_KEY_ALIAS") ?: "ampiptv"
+                keyPassword = System.getenv("AMPIPTV_KEY_PASSWORD")
+            }
+            buildTypes.getByName("release").signingConfig =
+                signingConfigs.getByName("release")
+        } else if (System.getenv("CI") == "true" &&
+            allTasks.any { it.name.contains("Release") }) {
+            throw GradleException(
+                "Keystore-ul stabil de release lipseste in CI; refuz semnarea debug")
+        }
     }
 
     signingConfigs {
@@ -62,11 +83,9 @@ android {
 
     buildTypes {
         release {
-            signingConfig = if (releaseKeystore == null) {
-                signingConfigs.getByName("debug")
-            } else {
-                signingConfigs.getByName("release")
-            }
+            // Mereu obiectul release: câmpurile lui se completează în
+            // taskGraph.whenReady, după decodarea keystore-ului în CI.
+            signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
