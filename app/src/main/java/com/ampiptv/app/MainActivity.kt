@@ -1,6 +1,8 @@
 package com.ampiptv.app
 
+import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
@@ -187,6 +189,35 @@ class MainActivity : AppCompatActivity() {
     private var infoProgressFill: View? = null
     private var infoProgressRest: View? = null
     private var numberJumpView: TextView? = null
+    // Bara verticală de volum, în stânga ecranului, ca în clasic.
+    private var volumeBar: View? = null
+    private var volumeFill: View? = null
+    private var volumeLabel: TextView? = null
+    private val hideVolumeRunnable = Runnable {
+        volumeBar?.visibility = View.GONE
+    }
+    // Sus/Jos ținut apăsat pe imagine = volum; scurt = canal.
+    private var upDownPendingKey = 0
+    private var upDownLongFired = false
+    private val upDownLongRunnable = Runnable {
+        if (upDownPendingKey != 0 && !upDownLongFired) {
+            upDownLongFired = true
+            adjustVolumeBySteps(
+                RemoteLogic.longPressVolumeSteps(
+                    remoteKeyOf(upDownPendingKey), remoteContext()))
+            main.postDelayed(upDownRepeatRunnable, VOLUME_REPEAT_MS)
+        }
+    }
+    private val upDownRepeatRunnable = object : Runnable {
+        override fun run() {
+            if (upDownPendingKey != 0 && upDownLongFired) {
+                adjustVolumeBySteps(
+                    RemoteLogic.longPressVolumeSteps(
+                        remoteKeyOf(upDownPendingKey), remoteContext()))
+                main.postDelayed(this, VOLUME_REPEAT_MS)
+            }
+        }
+    }
     private var panelView: View? = null
     private var programmePanel: View? = null
     // Meniul principal rotund, peste imagine.
@@ -1436,12 +1467,103 @@ class MainActivity : AppCompatActivity() {
         numberJumpView = numberView
         frame.addView(numberView)
 
+        frame.addView(buildVolumeBar())
         frame.addView(buildInfoBar())
         setContentView(frame)
         frame.isFocusable = true
         frame.isFocusableInTouchMode = false
         frame.requestFocus()
         updateClock()
+    }
+
+    /**
+     * Bara verticală de volum în stânga ecranului, ca în Smart IPTV
+     * clasic: apare la Sus/Jos ținut apăsat sau la tastele VOL/mute,
+     * arată procentul și dispare singură după ~2,5 secunde.
+     */
+    private fun buildVolumeBar(): View {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setBackgroundColor(Color.argb(145, 0, 0, 0))
+            setPadding(dp(12), dp(14), dp(12), dp(14))
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER_VERTICAL or Gravity.START
+            ).apply { setMargins(dp(22), 0, 0, 0) }
+            visibility = View.GONE
+        }
+        val labelView = label("0%", 18f, textMain, bold = true).apply {
+            gravity = Gravity.CENTER
+        }
+        box.addView(labelView)
+        val track = FrameLayout(this).apply {
+            setBackgroundColor(Color.argb(90, 255, 255, 255))
+            layoutParams = LinearLayout.LayoutParams(dp(14), dp(260)).apply {
+                setMargins(0, dp(10), 0, dp(10))
+                gravity = Gravity.CENTER_HORIZONTAL
+            }
+        }
+        val fill = View(this).apply {
+            setBackgroundColor(accent)
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, Gravity.BOTTOM)
+        }
+        track.addView(fill)
+        box.addView(track)
+        box.addView(label("Volum", 14f, textDim).apply {
+            gravity = Gravity.CENTER
+        })
+        volumeBar = box
+        volumeFill = fill
+        volumeLabel = labelView
+        return box
+    }
+
+    /** Procentul curent al volumului media al sistemului. */
+    private fun currentVolumePercent(audio: AudioManager): Int {
+        val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        if (max <= 0) return 0
+        if (audio.isStreamMute(AudioManager.STREAM_MUSIC)) return 0
+        return (audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 + max / 2) / max
+    }
+
+    /** Arată bara verticală cu procentul dat; dispare singură. */
+    private fun showVolumeBar(percent: Int) {
+        val clamped = percent.coerceIn(0, 100)
+        volumeLabel?.text = "$clamped%"
+        (volumeFill?.layoutParams as? FrameLayout.LayoutParams)?.height =
+            dp(260) * clamped / 100
+        volumeFill?.setBackgroundColor(accent)
+        volumeBar?.visibility = View.VISIBLE
+        volumeBar?.requestLayout()
+        main.removeCallbacks(hideVolumeRunnable)
+        main.postDelayed(hideVolumeRunnable, VOLUME_BAR_MS)
+    }
+
+    /**
+     * Ridică/coboară volumul sistemului cu pași de 5% și arată bara.
+     * Pe Fire TV/Android TV volumul media e cel auzit din aplicație.
+     */
+    private fun adjustVolumeBySteps(steps: Int) {
+        if (steps == 0) return
+        val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        val targetPercent = RemoteLogic.volumePercentAfter(
+            currentVolumePercent(audio), steps)
+        audio.setStreamVolume(
+            AudioManager.STREAM_MUSIC,
+            RemoteLogic.volumeIndexForPercent(targetPercent, max), 0)
+        showVolumeBar(currentVolumePercent(audio))
+    }
+
+    /** Tasta mute de pe telecomandă: oprește/pornește sunetul. */
+    private fun toggleVolumeMute() {
+        val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        audio.adjustStreamVolume(
+            AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, 0)
+        showVolumeBar(currentVolumePercent(audio))
     }
 
     /**
@@ -4209,6 +4331,9 @@ class MainActivity : AppCompatActivity() {
         KeyEvent.KEYCODE_F -> RemoteLogic.RemoteKey.KEY_F
         KeyEvent.KEYCODE_A -> RemoteLogic.RemoteKey.KEY_A
         KeyEvent.KEYCODE_C -> RemoteLogic.RemoteKey.KEY_C
+        KeyEvent.KEYCODE_VOLUME_UP -> RemoteLogic.RemoteKey.VOLUME_UP
+        KeyEvent.KEYCODE_VOLUME_DOWN -> RemoteLogic.RemoteKey.VOLUME_DOWN
+        KeyEvent.KEYCODE_VOLUME_MUTE -> RemoteLogic.RemoteKey.VOLUME_MUTE
         else -> RemoteLogic.RemoteKey.OTHER
     }
 
@@ -4315,6 +4440,41 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+        // Sus/Jos pe imagine: apăsare scurtă = canal sus/jos (la
+        // eliberare), ținut apăsat = volum sus/jos cu bara verticală,
+        // repetat cât tasta rămâne apăsată. În panouri Sus/Jos
+        // navighează normal, fără întârziere.
+        if ((key == KeyEvent.KEYCODE_DPAD_UP ||
+                key == KeyEvent.KEYCODE_DPAD_DOWN) &&
+            overlay == Overlay.NONE
+        ) {
+            when (event.action) {
+                KeyEvent.ACTION_DOWN -> {
+                    if (event.repeatCount == 0) {
+                        upDownPendingKey = key
+                        upDownLongFired = false
+                        main.removeCallbacks(upDownLongRunnable)
+                        main.removeCallbacks(upDownRepeatRunnable)
+                        main.postDelayed(
+                            upDownLongRunnable, UP_DOWN_LONG_PRESS_MS)
+                    }
+                    return true
+                }
+                KeyEvent.ACTION_UP -> {
+                    main.removeCallbacks(upDownLongRunnable)
+                    main.removeCallbacks(upDownRepeatRunnable)
+                    val wasPending = upDownPendingKey == key
+                    val wasLong = upDownLongFired
+                    upDownPendingKey = 0
+                    upDownLongFired = false
+                    if (wasPending && !wasLong) {
+                        changeChannelBy(
+                            if (key == KeyEvent.KEYCODE_DPAD_UP) -1 else 1)
+                    }
+                    return true
+                }
+            }
+        }
         if (event.action != KeyEvent.ACTION_DOWN) {
             return super.dispatchKeyEvent(event)
         }
@@ -4395,6 +4555,15 @@ class MainActivity : AppCompatActivity() {
             }
             RemoteLogic.Action.PLAY_PAUSE -> {
                 togglePlayPause(); return true
+            }
+            RemoteLogic.Action.VOLUME_UP -> {
+                adjustVolumeBySteps(1); return true
+            }
+            RemoteLogic.Action.VOLUME_DOWN -> {
+                adjustVolumeBySteps(-1); return true
+            }
+            RemoteLogic.Action.VOLUME_MUTE -> {
+                toggleVolumeMute(); return true
             }
             else -> Unit
         }
@@ -5067,6 +5236,9 @@ class MainActivity : AppCompatActivity() {
         private const val INFO_BAR_MS = 4_000L
         private const val NUMBER_JUMP_MS = 1_800L
         private const val OK_LONG_PRESS_MS = 600L
+        private const val UP_DOWN_LONG_PRESS_MS = 450L
+        private const val VOLUME_REPEAT_MS = 180L
+        private const val VOLUME_BAR_MS = 2_500L
         private const val PLAYBACK_TIMEOUT_MS = 25_000L
         private const val ALL_GROUP_INDEX = -1
         private const val ALL_CHANNELS_TITLE = "Toate canalele"

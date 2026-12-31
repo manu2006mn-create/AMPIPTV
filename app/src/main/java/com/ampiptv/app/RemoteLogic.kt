@@ -30,7 +30,8 @@ object RemoteLogic {
         MENU, SEARCH, INFO, BOOKMARK, CAPTIONS, AUDIO_TRACK,
         PROG_RED, PROG_GREEN, PROG_YELLOW, PROG_BLUE,
         PAGE_UP, PAGE_DOWN, MEDIA_REWIND, MEDIA_FAST_FORWARD,
-        PLAY_PAUSE, KEY_F, KEY_A, KEY_C, OTHER
+        PLAY_PAUSE, KEY_F, KEY_A, KEY_C,
+        VOLUME_UP, VOLUME_DOWN, VOLUME_MUTE, OTHER
     }
 
     enum class Overlay { NONE, CHANNELS, GROUPS, SETTINGS, SEARCH, PROGRAMME, ROUND_MENU }
@@ -42,6 +43,7 @@ object RemoteLogic {
         OPEN_GROUPS, OPEN_PROGRAMME, OPEN_SETTINGS, OPEN_MENU,
         OPEN_SEARCH, SHOW_INFO, TOGGLE_FAVORITE, TOGGLE_SORT_AZ,
         SUBTITLES, AUDIO, PLAY_PAUSE, SEEK_BACK, SEEK_FORWARD,
+        VOLUME_UP, VOLUME_DOWN, VOLUME_MUTE,
         ROUND_MOVE_UP, ROUND_MOVE_DOWN, ROUND_MOVE_LEFT, ROUND_MOVE_RIGHT,
         PROGRAMME_DAY_PREVIOUS, PROGRAMME_DAY_NEXT,
         PROGRAMME_SCROLL_UP, PROGRAMME_SCROLL_DOWN,
@@ -64,8 +66,36 @@ object RemoteLogic {
         "Ține OK apăsat: Setări circulare",
         "TV Grupuri",
         "⚙ Setări",
-        "CH Canal"
+        "CH Canal",
+        "Ține ▲▼ apăsat: Volum"
     )
+
+    /** Pasul de volum la o apăsare stânga/dreapta sau VOL +/−. */
+    const val VOLUME_STEP_PERCENT = 5
+
+    /** Procentul de volum după [steps] pași, între 0 și 100. */
+    fun volumePercentAfter(currentPercent: Int, steps: Int): Int =
+        (currentPercent + steps * VOLUME_STEP_PERCENT).coerceIn(0, 100)
+
+    /** Indexul de volum al sistemului pentru un procent dat. */
+    fun volumeIndexForPercent(percent: Int, maxIndex: Int): Int {
+        if (maxIndex <= 0) return 0
+        return ((percent.coerceIn(0, 100) * maxIndex + 50) / 100)
+            .coerceIn(0, maxIndex)
+    }
+
+    /**
+     * Sus/Jos ținut apăsat pe imagine = volum: Sus ridică, Jos
+     * coboară, câte un pas la fiecare repetare cât tasta e ținută.
+     * Apăsarea scurtă Sus/Jos rămâne canal sus/jos (actionFor).
+     * Doar fără panou deschis; în listă/setări/disc Sus/Jos navighează.
+     */
+    fun longPressVolumeSteps(key: RemoteKey, ctx: Context): Int =
+        if (ctx.overlay != Overlay.NONE) 0 else when (key) {
+            RemoteKey.DPAD_UP -> 1
+            RemoteKey.DPAD_DOWN -> -1
+            else -> 0
+        }
 
     /** CH▲ = canalul următor (+1), CH▼ = canalul anterior (−1). */
     fun channelDelta(key: RemoteKey): Int = when (key) {
@@ -210,6 +240,11 @@ object RemoteLogic {
             RemoteKey.AUDIO_TRACK -> return Action.AUDIO
             RemoteKey.PLAY_PAUSE ->
                 return if (ctx.hasChannel) Action.PLAY_PAUSE else Action.NONE
+            // VOL +/− și mute de pe telecomandă: volum oriunde pe
+            // ecranul TV, cu bara verticală clasică pe imagine.
+            RemoteKey.VOLUME_UP -> return Action.VOLUME_UP
+            RemoteKey.VOLUME_DOWN -> return Action.VOLUME_DOWN
+            RemoteKey.VOLUME_MUTE -> return Action.VOLUME_MUTE
             RemoteKey.KEY_F ->
                 return if (ctx.searchInputFocused) Action.NONE
                 else Action.TOGGLE_FAVORITE
@@ -270,6 +305,11 @@ object RemoteLogic {
                 // Sus/Jos în imagine: canal anterior/următor (clasic).
                 RemoteKey.DPAD_UP -> Action.CHANNEL_PREVIOUS
                 RemoteKey.DPAD_DOWN -> Action.CHANNEL_NEXT
+                // Stânga/dreapta pe imagine rămân ca în clasic:
+                // lista / programul la live, salt ±10s la filme.
+                // Volumul e pe Sus/Jos ȚINUT apăsat (apăsarea scurtă
+                // Sus/Jos schimbă canalul), cu bară verticală pe
+                // ecran — vezi longPressVolumeSteps.
                 RemoteKey.DPAD_LEFT ->
                     if (!ctx.isLive && ctx.hasChannel) Action.SEEK_BACK
                     else Action.OPEN_CHANNELS

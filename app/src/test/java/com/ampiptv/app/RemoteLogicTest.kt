@@ -166,6 +166,46 @@ class RemoteLogicTest {
             Action.SEEK_FORWARD,
             RemoteLogic.actionFor(RemoteKey.DPAD_RIGHT, film)
         )
+        assertEquals(
+            Action.SEEK_BACK,
+            RemoteLogic.actionFor(RemoteKey.MEDIA_REWIND, film)
+        )
+        assertEquals(
+            Action.SEEK_FORWARD,
+            RemoteLogic.actionFor(RemoteKey.MEDIA_FAST_FORWARD, film)
+        )
+    }
+
+    @Test
+    fun `tastele VOL si mute merg oriunde, pasul de volum e limitat`() {
+        assertEquals(
+            Action.VOLUME_UP,
+            RemoteLogic.actionFor(RemoteKey.VOLUME_UP, ctx(Overlay.CHANNELS))
+        )
+        assertEquals(
+            Action.VOLUME_DOWN,
+            RemoteLogic.actionFor(RemoteKey.VOLUME_DOWN, ctx(Overlay.SETTINGS))
+        )
+        assertEquals(
+            Action.VOLUME_MUTE,
+            RemoteLogic.actionFor(RemoteKey.VOLUME_MUTE, ctx(Overlay.NONE))
+        )
+        assertEquals(55, RemoteLogic.volumePercentAfter(50, 1))
+        assertEquals(45, RemoteLogic.volumePercentAfter(50, -1))
+        assertEquals(100, RemoteLogic.volumePercentAfter(98, 1))
+        assertEquals(0, RemoteLogic.volumePercentAfter(3, -1))
+        // Sus/Jos ținut apăsat pe imagine = volum; în listă nu.
+        assertEquals(1, RemoteLogic.longPressVolumeSteps(
+            RemoteKey.DPAD_UP, ctx(Overlay.NONE)))
+        assertEquals(-1, RemoteLogic.longPressVolumeSteps(
+            RemoteKey.DPAD_DOWN, ctx(Overlay.NONE)))
+        assertEquals(0, RemoteLogic.longPressVolumeSteps(
+            RemoteKey.DPAD_UP, ctx(Overlay.CHANNELS)))
+        assertEquals(0, RemoteLogic.longPressVolumeSteps(
+            RemoteKey.DPAD_LEFT, ctx(Overlay.NONE)))
+        assertEquals(8, RemoteLogic.volumeIndexForPercent(50, 15))
+        assertEquals(15, RemoteLogic.volumeIndexForPercent(100, 15))
+        assertEquals(0, RemoteLogic.volumeIndexForPercent(50, 0))
     }
 
     @Test

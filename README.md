@@ -100,7 +100,10 @@ pusă din panou existau deja și sunt refolosite ca atare.
   Căutare, salt la număr cu tastatura pe ecran, Subtitrări,
   Sincronizare traducere, Audio, Setări). Back = închide panoul fără
   oprirea redării (în imagine, dialog de ieșire). Sus/Jos în listă =
-  navigare, în imagine = canal anterior/următor; ◀ ▶ în listă =
+  navigare, în imagine apăsare scurtă = canal anterior/următor, iar
+  **Sus/Jos ținut apăsat în imagine = volum sus/jos**, cu bară
+  verticală în stânga ecranului ca în clasic (tastele VOL +/− și
+  mute la fel); ◀ ▶ în listă =
   pagină întreagă, la filme = −10s/+10s. **CH▲/CH▼ = canalul
   următor/anterior oriunde**, fără să închidă panoul. **Butonul TV =
   Grupuri** (GUIDE/TV/TV_CONTENTS_MENU, cum îl livrează firmware-ul).
