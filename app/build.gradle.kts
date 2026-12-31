@@ -45,21 +45,34 @@ android {
         applicationId = "com.ampiptv.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 17
-        versionName = "1.3.6"
+        versionCode = 18
+        versionName = "1.3.7"
     }
 
     buildFeatures {
         buildConfig = true
     }
 
+    // Fără baseline profile în APK: pe firmware-uri vechi (Thomson
+    // Android TV 9 / UnionTV) dexopt-ul la instalare cu profil generat
+    // de toolchain-ul nou poate eșua silențios după INSTALAȚI.
+    // Profilul e doar optimizare de pornire, nu funcționalitate.
+    packaging {
+        resources {
+            excludes += setOf(
+                "assets/dexopt/baseline.prof",
+                "assets/dexopt/baseline.profm"
+            )
+        }
+    }
+
     // Două variante din același cod:
     // - standard: Fire TV / Android modern, targetSdk 35;
     // - legacy: Thomson Android TV 9 (UnionTV) și instalatori vechi,
-    //   targetSdk 28, manifest curățat în src/legacy și APK separat
+    //   targetSdk 29 (ca pachetele TV consacrate care se instalează pe
+    //   acest firmware), manifest curățat în src/legacy și APK separat
     //   AMPIPTV-legacy.apk. compileSdk rămâne 35 pentru că bibliotecile
-    //   AndroidX/Media3 actuale cer platformă nouă la compilare; pachetul
-    //   legacy e țintit și semnat pentru API 28.
+    //   AndroidX/Media3 actuale cer platformă nouă la compilare.
     flavorDimensions += "device"
     productFlavors {
         create("standard") {
@@ -73,7 +86,7 @@ android {
         }
         create("legacy") {
             dimension = "device"
-            targetSdk = 28
+            targetSdk = 29
             buildConfigField(
                 "String",
                 "UPDATE_APK_FILE_NAME",
