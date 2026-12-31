@@ -205,3 +205,4 @@ Permite instalarea din surse necunoscute pentru Downloader, dacă ți se cere.
 - Keystore propriu de semnare pentru distribuție.
 
 <!-- rebuild 1.2.9 semnare stabila: 2026-12-31 dupa verificarea aliasului si parolelor -->
+<!-- rebuild 1.2.9 semnare noua: 2026-12-31 dupa copierea secretelor noi -->
