@@ -3,6 +3,16 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+
+// Normalizează un secret citit din mediu: fără spații la capete, fără
+// prefixul "NUME=" dacă a fost copiată toată linia, fără ghilimele.
+fun secretEnv(name: String): String? {
+    var v = System.getenv(name)?.trim() ?: return null
+    if (v.startsWith("$name=")) v = v.removePrefix("$name=").trim()
+    if (v.length >= 2 && v.first() == '"' && v.last() == '"') v = v.substring(1, v.length - 1).trim()
+    return v.takeIf { it.isNotBlank() }
+}
+
 android {
     namespace = "com.ampiptv.app"
     compileSdk = 35
@@ -52,14 +62,14 @@ android {
                 ?.let { "$it/ampiptv-release.jks" }
         ).map { file(it) }.firstOrNull { it.exists() }
         println("AMPIPTV signing (taskGraph): keystore=" + (ks?.absolutePath ?: "LIPSA") +
-            " storePassword=" + if (System.getenv("AMPIPTV_KEYSTORE_PASSWORD")?.trim().isNullOrBlank()) "LIPSA" else "prezent" +
+            " storePassword=" + if (secretEnv("AMPIPTV_KEYSTORE_PASSWORD").isNullOrBlank()) "LIPSA" else "prezent" +
             " keyAlias=" + if (System.getenv("AMPIPTV_KEY_ALIAS").isNullOrBlank()) "LIPSA" else "prezent" +
-            " keyPassword=" + if (System.getenv("AMPIPTV_KEY_PASSWORD")?.trim().isNullOrBlank()) "LIPSA" else "prezent")
+            " keyPassword=" + if (secretEnv("AMPIPTV_KEY_PASSWORD").isNullOrBlank()) "LIPSA" else "prezent")
         if (System.getenv("CI") == "true" &&
             allTasks.any { it.name in listOf("assembleRelease", "packageRelease", "bundleRelease") }) {
             val missing = listOf(
                 "AMPIPTV_KEYSTORE_PASSWORD", "AMPIPTV_KEY_ALIAS", "AMPIPTV_KEY_PASSWORD"
-            ).filter { System.getenv(it).isNullOrBlank() }
+            ).filter { secretEnv(it) == null }
             if (missing.isNotEmpty()) {
                 throw GradleException(
                     "Secrete GitHub lipsa pentru semnarea stabila: " +
@@ -67,41 +77,13 @@ android {
             }
         }
 
-        // Diagnostic semnare: numeste exact secretul gresit, prin adnotare
-        // GitHub Actions (::error::), fara a expune vreo valoare.
-        if (ks != null && System.getenv("CI") == "true" &&
-            allTasks.any { it.name in listOf("assembleRelease", "packageRelease", "bundleRelease") }) {
-            val storePass = System.getenv("AMPIPTV_KEYSTORE_PASSWORD")?.trim()
-            val alias = System.getenv("AMPIPTV_KEY_ALIAS")?.trim()
-            val keyPass = System.getenv("AMPIPTV_KEY_PASSWORD")?.trim()
-            val keyStore = java.security.KeyStore.getInstance("PKCS12")
-            try {
-                ks.inputStream().use { keyStore.load(it, storePass?.toCharArray()) }
-            } catch (e: Exception) {
-                println("::error title=AMPIPTV secret gresit::AMPIPTV_KEYSTORE_PASSWORD nu deschide keystore-ul (sau AMPIPTV_KEYSTORE_BASE64 e corupt)")
-                throw GradleException("AMPIPTV_KEYSTORE_PASSWORD gresit")
-            }
-            if (alias.isNullOrBlank() || !keyStore.containsAlias(alias)) {
-                println("::error title=AMPIPTV secret gresit::AMPIPTV_KEY_ALIAS nu exista in keystore")
-                throw GradleException("AMPIPTV_KEY_ALIAS gresit")
-            }
-            try {
-                keyStore.getKey(alias, keyPass?.toCharArray())
-                    ?: throw Exception("cheie lipsa")
-            } catch (e: Exception) {
-                println("::error title=AMPIPTV secret gresit::AMPIPTV_KEY_PASSWORD nu deschide cheia")
-                throw GradleException("AMPIPTV_KEY_PASSWORD gresit")
-            }
-            println("AMPIPTV signing: toate secretele verificate OK")
-        }
-
         if (ks != null) {
             signingConfigs.getByName("release").apply {
                 storeFile = ks
                 storeType = "PKCS12"
-                storePassword = System.getenv("AMPIPTV_KEYSTORE_PASSWORD")?.trim()
-                keyAlias = System.getenv("AMPIPTV_KEY_ALIAS")?.trim()?.takeIf { it.isNotBlank() } ?: "ampiptv"
-                keyPassword = System.getenv("AMPIPTV_KEY_PASSWORD")?.trim()
+                storePassword = secretEnv("AMPIPTV_KEYSTORE_PASSWORD")
+                keyAlias = secretEnv("AMPIPTV_KEY_ALIAS") ?: "ampiptv"
+                keyPassword = secretEnv("AMPIPTV_KEY_PASSWORD")
             }
             buildTypes.getByName("release").signingConfig =
                 signingConfigs.getByName("release")
@@ -117,9 +99,9 @@ android {
             if (releaseKeystore != null) {
                 storeFile = releaseKeystore
                 storeType = "PKCS12"
-                storePassword = System.getenv("AMPIPTV_KEYSTORE_PASSWORD")?.trim()
-                keyAlias = System.getenv("AMPIPTV_KEY_ALIAS")?.trim()?.takeIf { it.isNotBlank() } ?: "ampiptv"
-                keyPassword = System.getenv("AMPIPTV_KEY_PASSWORD")?.trim()
+                storePassword = secretEnv("AMPIPTV_KEYSTORE_PASSWORD")
+                keyAlias = secretEnv("AMPIPTV_KEY_ALIAS") ?: "ampiptv"
+                keyPassword = secretEnv("AMPIPTV_KEY_PASSWORD")
             }
         }
     }
