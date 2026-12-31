@@ -204,4 +204,4 @@ Permite instalarea din surse necunoscute pentru Downloader, dacă ți se cere.
 - Reconectare automată la căderea streamului.
 - Keystore propriu de semnare pentru distribuție.
 
-<!-- rebuild 1.2.9 semnare stabila: 2026-12-31 dupa re-adaugarea tuturor secretelor -->
+<!-- rebuild 1.2.9 semnare stabila: 2026-12-31 dupa verificarea aliasului si parolelor -->
