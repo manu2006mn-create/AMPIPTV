@@ -185,6 +185,8 @@ tasks.register("copyAndroidTv9Apk") {
         }
     }
 }
-tasks.named("assembleRelease") {
+// matching+configureEach: task-ul assembleRelease e creat de AGP abia
+// după evaluarea scriptului, tasks.named ar arunca UnknownTaskException.
+tasks.matching { it.name == "assembleRelease" }.configureEach {
     finalizedBy("copyAndroidTv9Apk")
 }
