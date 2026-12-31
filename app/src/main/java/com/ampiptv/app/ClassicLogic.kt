@@ -16,6 +16,37 @@ import java.text.Normalizer
  */
 object ClassicLogic {
 
+    // ---------- canalul Info de pornire (doar TV) ----------
+
+    /** tvg-id-ul canalului Info, prima intrare din lista servită. */
+    const val INFO_TVG_ID = "ampiptv-info"
+
+    /** Setare „Canal de pornire”: 0 = Info (implicit), 1 = ultimul canal. */
+    val STARTUP_CHANNEL_MODES = listOf("Info", "Ultimul canal")
+
+    fun startupChannelMode(index: Int): String =
+        STARTUP_CHANNEL_MODES[index.coerceIn(0, STARTUP_CHANNEL_MODES.lastIndex)]
+
+    fun isInfoChannel(channel: Channel?): Boolean =
+        channel?.tvgId?.trim()?.lowercase() == INFO_TVG_ID
+
+    /**
+     * Canalul cu care pornește aplicația TV: Info în buclă (implicit,
+     * cererea lui Manu) dacă există în listă, altfel ultimul canal
+     * memorat; în modul „Ultimul canal” exact ca înainte. Null = lista
+     * se deschide fără redare automată.
+     */
+    fun startupChannel(
+        channels: List<Channel>,
+        modeIndex: Int,
+        lastChannelKey: String?
+    ): Channel? {
+        if (modeIndex == 0) {
+            channels.firstOrNull { isInfoChannel(it) }?.let { return it }
+        }
+        return channels.firstOrNull { it.favoriteKey == lastChannelKey }
+    }
+
     // ---------- canale virtuale 24/7: episodul următor automat ----------
 
     /** Sub atâtea secunde redate, un „final” e suspect (buclă de eroare). */

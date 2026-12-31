@@ -1286,9 +1286,12 @@ class MainActivity : AppCompatActivity() {
         context?.items?.getOrNull(playingIndex)
 
     /**
-     * Intră în varianta clasică: imaginea fullscreen în fundal. După
-     * activare pornește direct ultimul canal memorat; dacă nu există,
-     * deschide lista de canale peste fundalul cu logo.
+     * Intră în varianta clasică: imaginea fullscreen în fundal. La
+     * pornire redă direct canalul Info în buclă (implicit; setarea
+     * „Canal de pornire” poate alege ultimul canal memorat), înainte
+     * de alegerea programului: OK scurt deschide lista clasică, OK
+     * lung discul rotund. Dacă nu există canal de pornire, deschide
+     * lista de canale peste fundalul cu logo.
      */
     private fun enterTv(autoplayLast: Boolean) {
         screen = Screen.TV
@@ -1298,12 +1301,20 @@ class MainActivity : AppCompatActivity() {
         main.removeCallbacks(tickRunnable)
         main.post(tickRunnable)
 
-        // Contextul inițial: grupul ultimului canal, altfel primul grup.
-        val lastKey = store.lastChannelKey()
-        val lastChannel = channels.firstOrNull { it.favoriteKey == lastKey }
+        // Contextul inițial: grupul canalului de pornire, altfel
+        // primul grup.
+        val startupChannel = if (autoplayLast) {
+            ClassicLogic.startupChannel(
+                channels,
+                store.startupChannelIndex(),
+                store.lastChannelKey()
+            )
+        } else {
+            null
+        }
         val entry = when {
-            lastChannel != null -> groupEntries.firstOrNull {
-                lastChannel.group in it.childGroups
+            startupChannel != null -> groupEntries.firstOrNull {
+                startupChannel.group in it.childGroups
             }
             else -> groupEntries.firstOrNull()
         }
@@ -1316,11 +1327,13 @@ class MainActivity : AppCompatActivity() {
         } else {
             allChannelsContext()
         }
-        val lastIndex = ClassicLogic.indexOfKey(context!!.items, lastKey)
-        if (autoplayLast && lastIndex >= 0) {
-            playingIndex = lastIndex
-            listSelection = lastIndex
-            startChannel(lastIndex)
+        val startupIndex = ClassicLogic.indexOfKey(
+            context!!.items, startupChannel?.favoriteKey
+        )
+        if (autoplayLast && startupIndex >= 0) {
+            playingIndex = startupIndex
+            listSelection = startupIndex
+            startChannel(startupIndex)
         } else {
             playingIndex = -1
             listSelection = 0
@@ -2017,6 +2030,19 @@ class MainActivity : AppCompatActivity() {
             value = { if (store.autostartOnBoot()) "Pornită" else "Oprită" },
             onLeftRight = {
                 store.setAutostartOnBoot(!store.autostartOnBoot())
+            }
+        ),
+        SettingRow(
+            title = "Canal de pornire",
+            value = {
+                ClassicLogic.startupChannelMode(store.startupChannelIndex())
+            },
+            onLeftRight = { delta ->
+                val next = ClassicLogic.cycleIndex(
+                    store.startupChannelIndex(), delta,
+                    ClassicLogic.STARTUP_CHANNEL_MODES.size
+                )
+                store.setStartupChannelIndex(next)
             }
         ),
         SettingRow(
@@ -3150,8 +3176,12 @@ class MainActivity : AppCompatActivity() {
         cancelVirtualOutroCheck()
         playbackFailureDialogShown = false
         val channel = ctx.items[playingIndex]
-        store.saveLastChannel(channel.favoriteKey, channel.group)
-        store.recordPlay(channel.favoriteKey)
+        // Info e canal de pornire, nu program ales: nu suprascrie
+        // ultimul canal real și nu intră în istoricul de vizionare.
+        if (!ClassicLogic.isInfoChannel(channel)) {
+            store.saveLastChannel(channel.favoriteKey, channel.group)
+            store.recordPlay(channel.favoriteKey)
+        }
         programmeDayOffset = 0
         ensurePlayer()
         playerView?.setKeepContentOnPlayerReset(store.switchTypeIndex() == 1)
@@ -3527,6 +3557,13 @@ class MainActivity : AppCompatActivity() {
                 .setPreferredTextLanguage("ro")
         }
         exo.trackSelectionParameters = trackBuilder.build()
+        // Clipul Info (30s, fără sunet) rulează în buclă până alege
+        // Manu un program; orice alt canal oprește repetarea.
+        exo.repeatMode = if (ClassicLogic.isInfoChannel(channel)) {
+            Player.REPEAT_MODE_ONE
+        } else {
+            Player.REPEAT_MODE_OFF
+        }
         mediaPrepareStartedAtMs = System.currentTimeMillis()
         firstFrameLoggedForLoad = false
         exo.setMediaSource(

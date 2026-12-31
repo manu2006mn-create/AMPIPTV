@@ -428,6 +428,41 @@ class ClassicLogicTest {
     }
 
     @Test
+    fun `pornirea TV alege Info implicit, altfel ultimul canal`() {
+        val info = Channel(
+            name = "Info",
+            url = "http://example.invalid/info.mp4",
+            group = "General",
+            logo = null,
+            tvgId = "ampiptv-info",
+            section = Section.LIVE
+        )
+        val last = ch("Pro TV", "General")
+        val channels = listOf(info, last)
+        // Implicit (0 = Info): pornește pe Info, înainte de selecție.
+        assertEquals(
+            info,
+            ClassicLogic.startupChannel(channels, 0, last.favoriteKey)
+        )
+        assertTrue(ClassicLogic.isInfoChannel(info))
+        assertFalse(ClassicLogic.isInfoChannel(last))
+        assertEquals("Info", ClassicLogic.startupChannelMode(0))
+        // Modul „Ultimul canal”: exact comportamentul vechi.
+        assertEquals(
+            last,
+            ClassicLogic.startupChannel(channels, 1, last.favoriteKey)
+        )
+        assertEquals("Ultimul canal", ClassicLogic.startupChannelMode(1))
+        // Fără Info în listă: cade pe ultimul canal; fără niciunul, null.
+        assertEquals(
+            last,
+            ClassicLogic.startupChannel(listOf(last), 0, last.favoriteKey)
+        )
+        assertNull(ClassicLogic.startupChannel(listOf(last), 0, null))
+        assertNull(ClassicLogic.startupChannel(emptyList(), 0, null))
+    }
+
+    @Test
     fun `ecranul ramane treaz doar cat se reda video`() {
         // 2 = buffering, 3 = ready: screensaverul nu intră peste imagine.
         assertTrue(ClassicLogic.shouldKeepScreenOn(true, true, 3))

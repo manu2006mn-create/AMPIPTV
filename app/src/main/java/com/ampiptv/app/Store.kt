@@ -256,6 +256,15 @@ class Store(context: Context) {
             .apply()
     }
 
+    /**
+     * Canal de pornire pe TV: 0 = Info în buclă (implicit, cererea lui
+     * Manu), 1 = ultimul canal redat.
+     */
+    fun startupChannelIndex(): Int = prefs.getInt(KEY_STARTUP_CHANNEL, 0)
+    fun setStartupChannelIndex(index: Int) {
+        prefs.edit().putInt(KEY_STARTUP_CHANNEL, index).apply()
+    }
+
     /** Ultimul canal redat (cheie + grup), pentru pornire direct pe el. */
     fun lastChannelKey(): String? = prefs.getString(KEY_LAST_CHANNEL, null)
     fun lastChannelGroup(): String? = prefs.getString(KEY_LAST_GROUP, null)
@@ -291,6 +300,7 @@ class Store(context: Context) {
         private const val KEY_EPG_TEXT_COLOR = "epg_text_color"
         private const val KEY_AUTOSTART_ON_BOOT = "autostart_on_boot"
         private const val KEY_LAST_PLAYLIST_RELOAD = "last_playlist_reload"
+        private const val KEY_STARTUP_CHANNEL = "startup_channel"
         private val UUID_PATTERN = Regex(
             "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
         )
