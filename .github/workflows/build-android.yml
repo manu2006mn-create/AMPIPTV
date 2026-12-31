@@ -84,6 +84,23 @@ jobs:
           sed -i 's/isUniversalApk = false/isUniversalApk = true/' app/build.gradle.kts
           grep -n "isUniversalApk" app/build.gradle.kts
 
+      - name: Verifica keystore + parole (diagnostic semnare)
+        env:
+          AMPIPTV_KEYSTORE_PASSWORD: ${{ secrets.AMPIPTV_KEYSTORE_PASSWORD }}
+          AMPIPTV_KEY_PASSWORD: ${{ secrets.AMPIPTV_KEY_PASSWORD }}
+        run: |
+          set -e
+          KS="$GITHUB_WORKSPACE/../ampiptv-release.jks"
+          echo "Keystore bytes: $(wc -c < "$KS")"
+          echo "Keystore SHA-256: $(sha256sum "$KS" | cut -d' ' -f1)"
+          echo "Asteptat: 2658 bytes, ab7318f7d89abe2a0c8dde6565a6fb2ca4c0decb14322c38b3e33cd67a2592a8"
+          if keytool -list -keystore "$KS" -storepass "$AMPIPTV_KEYSTORE_PASSWORD" -storetype PKCS12 -alias ampiptv > /dev/null; then
+            echo "Parola keystore OK, alias ampiptv exista"
+          else
+            echo "EROARE: parola keystore sau aliasul nu corespund keystore-ului decodat"
+            exit 1
+          fi
+
       - name: Build release APKs (universal + split pe ABI, semnare stabila)
         env:
           AMPIPTV_KEYSTORE_PATH: ${{ github.workspace }}/../ampiptv-release.jks
@@ -99,7 +116,7 @@ jobs:
           for f in app/build/outputs/apk/release/*.apk; do
             echo "== $f"
             "$APKSIGNER" verify --print-certs "$f" | grep -i "SHA-256 digest" | head -1
-            "$APKSIGNER" verify --print-certs "$f" | grep -qi "2024bc5ba7ab9baa8462fd59397fe9bd34efd2d1fa4a573cf7919284112c27aa" || { echo "AMPRIPTA GRESITA: APK-ul nu e semnat cu cheia stabila"; exit 1; }
+            "$APKSIGNER" verify --print-certs "$f" | grep -qi "cee20eb62d7fa45afc49ab99e8fbd9078c6fe96e8ed49599a161245d6618536d" || { echo "AMPRIPTA GRESITA: APK-ul nu e semnat cu cheia stabila"; exit 1; }
           done
 
       - name: Rename APKs with friendly names
