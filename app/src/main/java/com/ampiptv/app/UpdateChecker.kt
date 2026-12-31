@@ -31,10 +31,14 @@ object UpdateChecker {
             "test-aplicatie-noua/version-android.json",
         "https://raw.githubusercontent.com/manu2006mn-create/AMPIPTV/main/version-android.json"
     )
-    const val APK_URL =
+    // Fișierul de update depinde de variantă: standard descarcă
+    // AMPIPTV-universal.apk, legacy (Android TV 9) descarcă
+    // AMPIPTV-legacy.apk, ca televizorul vechi să nu primească pachetul
+    // pe care instalatorul lui îl refuză.
+    val APK_FILE_NAME: String = BuildConfig.UPDATE_APK_FILE_NAME
+    val APK_URL: String =
         "https://github.com/manu2006mn-create/AMPIPTV/releases/download/" +
-            "test-aplicatie-noua/AMPIPTV-universal.apk"
-    const val APK_FILE_NAME = "AMPIPTV-universal.apk"
+            "test-aplicatie-noua/" + APK_FILE_NAME
 
     data class RemoteVersion(val versionCode: Int, val versionName: String)
 

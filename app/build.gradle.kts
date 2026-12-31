@@ -1,3 +1,6 @@
+import com.android.build.api.variant.FilterConfiguration
+import org.gradle.api.tasks.Copy
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -45,8 +48,41 @@ android {
         applicationId = "com.ampiptv.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 14
-        versionName = "1.3.3"
+        versionCode = 15
+        versionName = "1.3.4"
+    }
+
+    buildFeatures {
+        buildConfig = true
+    }
+
+    // Două variante din același cod:
+    // - standard: Fire TV / Android modern, targetSdk 35;
+    // - legacy: Thomson Android TV 9 (UnionTV) și instalatori vechi,
+    //   targetSdk 28, manifest curățat în src/legacy și APK separat
+    //   AMPIPTV-legacy.apk. compileSdk rămâne 35 pentru că bibliotecile
+    //   AndroidX/Media3 actuale cer platformă nouă la compilare; pachetul
+    //   legacy e țintit și semnat pentru API 28.
+    flavorDimensions += "device"
+    productFlavors {
+        create("standard") {
+            dimension = "device"
+            targetSdk = 35
+            buildConfigField(
+                "String",
+                "UPDATE_APK_FILE_NAME",
+                "\"AMPIPTV-universal.apk\""
+            )
+        }
+        create("legacy") {
+            dimension = "device"
+            targetSdk = 28
+            buildConfigField(
+                "String",
+                "UPDATE_APK_FILE_NAME",
+                "\"AMPIPTV-legacy.apk\""
+            )
+        }
     }
 
     // APK-uri separate pe arhitectură: mai mici la descărcare pe Fire TV
@@ -170,3 +206,58 @@ dependencies {
 }
 
 
+
+// Numele APK-ului legacy universal trebuie să fie clar și să nu conțină
+// „universal”, ca pasul de redenumire din workflow-ul existent să nu-l
+// suprascrie peste AMPIPTV-universal.apk. Split-urile legacy primesc nume
+// proprii, fără sufixul ABI complet, din același motiv.
+androidComponents {
+    onVariants(selector().withFlavor("device" to "legacy")) { variant ->
+        variant.outputs.forEach { output ->
+            val abi = output.filters
+                .firstOrNull { it.filterType == FilterConfiguration.FilterType.ABI }
+                ?.identifier
+            output.outputFileName.set(
+                when (abi) {
+                    null -> "AMPIPTV-legacy.apk"
+                    "arm64-v8a" -> "AMPIPTV-legacy-arm64.apk"
+                    "armeabi-v7a" -> "AMPIPTV-legacy-arm.apk"
+                    else -> "AMPIPTV-legacy-$abi.apk"
+                }
+            )
+        }
+    }
+}
+
+// Workflow-ul existent (pe care nu-l putem edita din conector) caută
+// APK-urile în app/build/outputs/apk/release/*.apk. Cu flavor-uri, AGP le
+// pune în apk/standard/release și apk/legacy/release, deci le colectăm
+// după assembleRelease în folderul așteptat de workflow. Numele sunt
+// distincte între variante, deci nu se suprascriu.
+val collectReleaseApks = tasks.register<Copy>("collectReleaseApks") {
+    from(
+        layout.buildDirectory.dir("outputs/apk/standard/release"),
+        layout.buildDirectory.dir("outputs/apk/legacy/release")
+    )
+    include("*.apk")
+    into(layout.buildDirectory.dir("outputs/apk/release"))
+}
+
+tasks.matching { it.name == "assembleRelease" }.configureEach {
+    finalizedBy(collectReleaseApks)
+}
+
+// Workflow-ul rulează `gradle testDebugUnitTest`. Cu flavor-uri, task-urile
+// reale sunt pe variantă; creăm aliasul doar dacă AGP nu l-a creat deja.
+afterEvaluate {
+    if (tasks.findByName("testDebugUnitTest") == null) {
+        tasks.register("testDebugUnitTest") {
+            group = "verification"
+            description = "Rulează testele unitare debug pentru toate variantele."
+            dependsOn(
+                "testStandardDebugUnitTest",
+                "testLegacyDebugUnitTest"
+            )
+        }
+    }
+}
