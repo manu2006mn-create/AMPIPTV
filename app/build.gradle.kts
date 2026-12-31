@@ -1,6 +1,3 @@
-import com.android.build.api.variant.FilterConfiguration
-import org.gradle.api.tasks.Copy
-
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -215,7 +212,7 @@ androidComponents {
     onVariants(selector().withFlavor("device" to "legacy")) { variant ->
         variant.outputs.forEach { output ->
             val abi = output.filters
-                .firstOrNull { it.filterType == FilterConfiguration.FilterType.ABI }
+                .firstOrNull { it.filterType == com.android.build.api.variant.FilterConfiguration.FilterType.ABI }
                 ?.identifier
             output.outputFileName.set(
                 when (abi) {
@@ -234,7 +231,7 @@ androidComponents {
 // pune în apk/standard/release și apk/legacy/release, deci le colectăm
 // după assembleRelease în folderul așteptat de workflow. Numele sunt
 // distincte între variante, deci nu se suprascriu.
-val collectReleaseApks = tasks.register<Copy>("collectReleaseApks") {
+val collectReleaseApks = tasks.register<org.gradle.api.tasks.Copy>("collectReleaseApks") {
     from(
         layout.buildDirectory.dir("outputs/apk/standard/release"),
         layout.buildDirectory.dir("outputs/apk/legacy/release")
