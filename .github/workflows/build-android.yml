@@ -62,15 +62,6 @@ jobs:
           printf '{"versionCode": %s, "versionName": "%s"}\n' "$CODE" "$NAME" > dist/version-android.json
           cat dist/version-android.json
 
-      - name: Unit tests (parser M3U)
-        run: gradle testDebugUnitTest --stacktrace
-
-      - name: Enable universal APK (toate ABI-urile intr-un singur fisier)
-        run: |
-          set -e
-          sed -i 's/isUniversalApk = false/isUniversalApk = true/' app/build.gradle.kts
-          grep -n "isUniversalApk" app/build.gradle.kts
-
       - name: Decode stable release keystore (din secretele GitHub)
         env:
           AMPIPTV_KEYSTORE_BASE64: ${{ secrets.AMPIPTV_KEYSTORE_BASE64 }}
@@ -80,13 +71,22 @@ jobs:
             echo "Lipseste secretul AMPIPTV_KEYSTORE_BASE64 in Settings -> Secrets and variables -> Actions"
             exit 1
           fi
-          echo "$AMPIPTV_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/ampiptv-release.jks"
-          test -s "$RUNNER_TEMP/ampiptv-release.jks"
+          echo "$AMPIPTV_KEYSTORE_BASE64" | base64 -d > "$GITHUB_WORKSPACE/../ampiptv-release.jks"
+          test -s "$GITHUB_WORKSPACE/../ampiptv-release.jks"
           echo "Keystore de release decodat OK"
+
+      - name: Unit tests (parser M3U)
+        run: gradle testDebugUnitTest --stacktrace
+
+      - name: Enable universal APK (toate ABI-urile intr-un singur fisier)
+        run: |
+          set -e
+          sed -i 's/isUniversalApk = false/isUniversalApk = true/' app/build.gradle.kts
+          grep -n "isUniversalApk" app/build.gradle.kts
 
       - name: Build release APKs (universal + split pe ABI, semnare stabila)
         env:
-          AMPIPTV_KEYSTORE_PATH: ${{ runner.temp }}/ampiptv-release.jks
+          AMPIPTV_KEYSTORE_PATH: ${{ github.workspace }}/../ampiptv-release.jks
           AMPIPTV_KEYSTORE_PASSWORD: ${{ secrets.AMPIPTV_KEYSTORE_PASSWORD }}
           AMPIPTV_KEY_ALIAS: ${{ secrets.AMPIPTV_KEY_ALIAS }}
           AMPIPTV_KEY_PASSWORD: ${{ secrets.AMPIPTV_KEY_PASSWORD }}
@@ -99,6 +99,7 @@ jobs:
           for f in app/build/outputs/apk/release/*.apk; do
             echo "== $f"
             "$APKSIGNER" verify --print-certs "$f" | grep -i "SHA-256 digest" | head -1
+            "$APKSIGNER" verify --print-certs "$f" | grep -qi "2024bc5ba7ab9baa8462fd59397fe9bd34efd2d1fa4a573cf7919284112c27aa" || { echo "AMPRIPTA GRESITA: APK-ul nu e semnat cu cheia stabila"; exit 1; }
           done
 
       - name: Rename APKs with friendly names
