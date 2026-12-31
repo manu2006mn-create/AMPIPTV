@@ -143,7 +143,7 @@ dependencies {
 // adnotare GitHub Actions, fără a expune vreo valoare.
 tasks.register("verifySigningSecrets") {
     doLast {
-        if (System.getenv("CI") != "true") return@doLast
+        if (System.getenv("CI") == "true") {
         val ksPath = secretEnv("AMPIPTV_KEYSTORE_PATH")
         val ks = ksPath?.let { file(it) }
         if (ks == null || !ks.exists()) {
@@ -171,6 +171,7 @@ tasks.register("verifySigningSecrets") {
             throw GradleException("AMPIPTV_KEY_PASSWORD gresit")
         }
         println("AMPIPTV signing: toate secretele verificate OK")
+        }
     }
 }
 tasks.matching { it.name == "assembleRelease" }.configureEach {
