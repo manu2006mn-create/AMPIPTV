@@ -71,7 +71,10 @@ android {
     val releaseKeystore: java.io.File? = listOfNotNull(
         System.getenv("AMPIPTV_KEYSTORE_PATH")?.takeIf { it.isNotBlank() },
         System.getenv("RUNNER_TEMP")?.takeIf { it.isNotBlank() }
-            ?.let { "$it/ampiptv-release.jks" }
+            ?.let { "$it/ampiptv-release.jks" },
+        // Workflow-ul decodează keystore-ul lângă workspace, înainte de
+        // invocarea Gradle pentru assembleRelease.
+        "../ampiptv-release.jks"
     ).map { file(it) }.firstOrNull { it.exists() }
 
     // ATENȚIE: workflow-ul rulează testele Gradle ÎNAINTE de decodarea
@@ -101,17 +104,12 @@ android {
             }
         }
 
-        if (ks != null) {
-            signingConfigs.getByName("release").apply {
-                storeFile = ks
-                storeType = "PKCS12"
-                storePassword = secretEnv("AMPIPTV_KEYSTORE_PASSWORD")
-                keyAlias = "ampiptv"
-                keyPassword = signingKeyPassword()
-            }
-            buildTypes.getByName("release").signingConfig =
-                signingConfigs.getByName("release")
-        } else if (System.getenv("CI") == "true" &&
+        // NU setăm storeFile aici: la taskGraph.whenReady e prea târziu
+        // ("It is too late to set storeFilePath"), AGP a citit deja
+        // signingConfig-ul. Configurarea se face la evaluare, mai jos în
+        // signingConfigs.create("release"), unde keystore-ul decodat de
+        // workflow există deja la invocarea assembleRelease.
+        if (ks == null && System.getenv("CI") == "true" &&
             allTasks.any { it.name in listOf("assembleRelease", "packageRelease", "bundleRelease") }) {
             throw GradleException(
                 "Keystore-ul stabil de release lipseste in CI; refuz semnarea debug")
