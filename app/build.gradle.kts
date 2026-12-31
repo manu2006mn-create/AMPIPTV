@@ -234,3 +234,19 @@ tasks.matching { it.name == "assembleRelease" }.configureEach {
         }
     }
 }
+
+// Workflow-ul rulează `gradle testDebugUnitTest`; cu flavor-uri numele e
+// ambiguu (testStandardDebugUnitTest / testLegacyDebugUnitTest), deci
+// creăm task-ul agregat exact cu numele așteptat de workflow.
+afterEvaluate {
+    if (tasks.findByName("testDebugUnitTest") == null) {
+        tasks.register("testDebugUnitTest") {
+            group = "verification"
+            description = "Rulează testele unitare debug pentru toate variantele."
+            dependsOn(
+                "testStandardDebugUnitTest",
+                "testLegacyDebugUnitTest"
+            )
+        }
+    }
+}
