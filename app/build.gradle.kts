@@ -82,7 +82,7 @@ android {
                 storeFile = ks
                 storeType = "PKCS12"
                 storePassword = secretEnv("AMPIPTV_KEYSTORE_PASSWORD")
-                keyAlias = secretEnv("AMPIPTV_KEY_ALIAS") ?: "ampiptv"
+                keyAlias = "ampiptv"
                 keyPassword = secretEnv("AMPIPTV_KEY_PASSWORD")
             }
             buildTypes.getByName("release").signingConfig =
@@ -100,7 +100,7 @@ android {
                 storeFile = releaseKeystore
                 storeType = "PKCS12"
                 storePassword = secretEnv("AMPIPTV_KEYSTORE_PASSWORD")
-                keyAlias = secretEnv("AMPIPTV_KEY_ALIAS") ?: "ampiptv"
+                keyAlias = "ampiptv"
                 keyPassword = secretEnv("AMPIPTV_KEY_PASSWORD")
             }
         }
