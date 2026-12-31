@@ -207,7 +207,7 @@ final class M3uParserTests: XCTestCase {
         let url = VirtualChannelLogic.channelURL(
             "https://exemplu.ro/canal/simsala-grimm?token=<redacted>",
             at: end!.addingTimeInterval(1))
-        XCTAssertTrue(url.contains("&la=2026-12-31T00%3A11%3A38Z"))
+        XCTAssertTrue(url.contains("&la=2026-12-31T00:11:38Z"))
         XCTAssertNil(VirtualChannelLogic.episodeEndDate(
             fromJSON: Data("{}".utf8)))
     }

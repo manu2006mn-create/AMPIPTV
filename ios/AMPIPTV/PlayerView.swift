@@ -876,7 +876,7 @@ final class PlaybackController: NSObject, ObservableObject {
                 ?? Date().addingTimeInterval(2)
             let stamp = ISO8601DateFormatter().string(from: moment)
             la = "&la=" + (stamp.addingPercentEncoding(
-                withAllowedCharacters: .alphanumerics) ?? stamp)
+                withAllowedCharacters: .urlQueryAllowed) ?? stamp)
         } else {
             la = ""
         }

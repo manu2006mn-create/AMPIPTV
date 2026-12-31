@@ -323,7 +323,7 @@ enum VirtualChannelLogic {
         let separator = url.contains("?") ? "&" : "?"
         let stamp = ISO8601DateFormatter().string(from: date)
         let encoded = stamp.addingPercentEncoding(
-            withAllowedCharacters: .alphanumerics) ?? stamp
+            withAllowedCharacters: .urlQueryAllowed) ?? stamp
         return url + separator + "la=" + encoded
     }
 
