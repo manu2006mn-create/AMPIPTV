@@ -200,6 +200,15 @@ class ClassicLogicTest {
         assertEquals("Coco (2017)", coco.title)
         assertFalse(coco.title.contains("r2-video"))
         assertFalse(coco.title.contains("token"))
+        // Titlul de program EPG nu arată niciodată rută/token.
+        assertEquals(
+            "Canal",
+            ClassicLogic.cleanProgrammeTitle("r2-video?token=<redacted>")
+        )
+        assertEquals(
+            "Familia Barbapapa",
+            ClassicLogic.cleanProgrammeTitle("Familia Barbapapa")
+        )
     }
 
     @Test

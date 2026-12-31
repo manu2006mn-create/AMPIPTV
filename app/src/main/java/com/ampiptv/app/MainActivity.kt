@@ -1543,7 +1543,7 @@ class MainActivity : AppCompatActivity() {
         )
         val now = epgNow(channel)
         infoProgramme?.text = when {
-            now != null -> "▶ ${now.title} · ${formatTime(now.startMs)}–" +
+            now != null -> "▶ ${ClassicLogic.cleanProgrammeTitle(now.title)} · ${formatTime(now.startMs)}–" +
                 "${formatTime(now.stopMs)} · ${channel.group}"
             channel.section == Section.LIVE ->
                 "Program indisponibil · ${channel.group}"
@@ -2555,7 +2555,7 @@ class MainActivity : AppCompatActivity() {
         val now = epgNow(channel)
         if (now != null) {
             toast(
-                "${now.title} · ${formatTime(now.startMs)}–${formatTime(now.stopMs)}"
+                "${ClassicLogic.cleanProgrammeTitle(now.title)} · ${formatTime(now.startMs)}–${formatTime(now.stopMs)}"
             )
         }
     }
@@ -2980,7 +2980,7 @@ class MainActivity : AppCompatActivity() {
             if (channel.favoriteKey in favorites) append("\n★ La favorite")
             if (now != null) {
                 append(
-                    "\n\nAcum: ${now.title} " +
+                    "\n\nAcum: ${ClassicLogic.cleanProgrammeTitle(now.title)} " +
                         "(${formatTime(now.startMs)}–${formatTime(now.stopMs)})"
                 )
                 now.description?.takeIf { it.isNotBlank() }
@@ -3979,7 +3979,7 @@ class MainActivity : AppCompatActivity() {
                     13f, accent, bold = true
                 ))
                 card.addView(label(
-                    programme.title, 16f,
+                    ClassicLogic.cleanProgrammeTitle(programme.title), 16f,
                     if (isNow) textMain else silver, bold = isNow, maxLines = 2
                 ).apply { setPadding(0, dp(3), 0, 0) })
                 programme.description?.takeIf { it.isNotBlank() }?.let { desc ->
@@ -4809,6 +4809,7 @@ class MainActivity : AppCompatActivity() {
                         if (badge != null) View.VISIBLE else View.GONE
                     // Bind ieftin: EPG din cache O(1), fără logo, fără regex greu.
                     channelHolder.programme.text = epgNow(channel)?.title
+                        ?.let { ClassicLogic.cleanProgrammeTitle(it) }
                         ?: display.durationLabel
                         ?: if (channel.section == Section.LIVE) "" else channel.group
                     channelHolder.programme.setTextColor(

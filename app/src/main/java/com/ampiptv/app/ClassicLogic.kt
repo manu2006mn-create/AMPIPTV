@@ -383,6 +383,15 @@ object ClassicLogic {
         return result
     }
 
+    /**
+     * Titlul programului EPG de afișat: playerele clasice arată uneori
+     * numele fluxului (rută + token) în locul programului pentru
+     * titlurile din catalog; în aplicația noastră nu afișăm niciodată
+     * URL/token, doar titlul curat.
+     */
+    fun cleanProgrammeTitle(raw: String): String =
+        cleanDisplayTitle(raw).title
+
     // ---------- butoane Stânga/Dreapta în lista de canale ----------
 
     /**
