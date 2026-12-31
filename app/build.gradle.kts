@@ -56,7 +56,7 @@ android {
             " keyAlias=" + if (System.getenv("AMPIPTV_KEY_ALIAS").isNullOrBlank()) "LIPSA" else "prezent" +
             " keyPassword=" + if (System.getenv("AMPIPTV_KEY_PASSWORD")?.trim().isNullOrBlank()) "LIPSA" else "prezent")
         if (System.getenv("CI") == "true" &&
-            allTasks.any { it.name.contains("Release") }) {
+            allTasks.any { it.name in listOf("assembleRelease", "packageRelease", "bundleRelease") }) {
             val missing = listOf(
                 "AMPIPTV_KEYSTORE_PASSWORD", "AMPIPTV_KEY_ALIAS", "AMPIPTV_KEY_PASSWORD"
             ).filter { System.getenv(it).isNullOrBlank() }
@@ -70,7 +70,7 @@ android {
         // Diagnostic semnare: numeste exact secretul gresit, prin adnotare
         // GitHub Actions (::error::), fara a expune vreo valoare.
         if (ks != null && System.getenv("CI") == "true" &&
-            allTasks.any { it.name.contains("Release") }) {
+            allTasks.any { it.name in listOf("assembleRelease", "packageRelease", "bundleRelease") }) {
             val storePass = System.getenv("AMPIPTV_KEYSTORE_PASSWORD")?.trim()
             val alias = System.getenv("AMPIPTV_KEY_ALIAS")?.trim()
             val keyPass = System.getenv("AMPIPTV_KEY_PASSWORD")?.trim()
@@ -106,7 +106,7 @@ android {
             buildTypes.getByName("release").signingConfig =
                 signingConfigs.getByName("release")
         } else if (System.getenv("CI") == "true" &&
-            allTasks.any { it.name.contains("Release") }) {
+            allTasks.any { it.name in listOf("assembleRelease", "packageRelease", "bundleRelease") }) {
             throw GradleException(
                 "Keystore-ul stabil de release lipseste in CI; refuz semnarea debug")
         }
