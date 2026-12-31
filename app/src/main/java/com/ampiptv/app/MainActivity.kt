@@ -4204,6 +4204,20 @@ class MainActivity : AppCompatActivity() {
         }
         val key = event.keyCode
 
+        // Apăsarea lungă tocmai a deschis discul: înghite repetările și
+        // eliberarea aceleiași apăsări, ca centrul (Setări) să nu se
+        // activeze imediat. Discul rămâne deschis până la OK nou/Back.
+        if (isOkKey(key) &&
+            RemoteLogic.swallowOkAfterLongPress(okPressPending, okLongFired)
+        ) {
+            if (event.action == KeyEvent.ACTION_UP) {
+                main.removeCallbacks(okLongRunnable)
+                okPressPending = false
+                okLongFired = false
+            }
+            return true
+        }
+
         // OK: scurt = lista/confirmă; lung în redare = disc circular,
         // lung în listă = acțiunile canalului.
         if (isOkKey(key) &&
@@ -4523,7 +4537,9 @@ class MainActivity : AppCompatActivity() {
                     }
                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
                     KeyEvent.KEYCODE_NUMPAD_ENTER -> {
-                        activateRoundEntry(roundSelection)
+                        if (event.repeatCount == 0) {
+                            activateRoundEntry(roundSelection)
+                        }
                         return true
                     }
                 }

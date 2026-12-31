@@ -89,6 +89,14 @@ object RemoteLogic {
         else -> false
     }
 
+    /**
+     * După ce apăsarea lungă a deschis discul, repetările (repeat DOWN)
+     * și eliberarea aceleiași apăsări se înghit: altfel centrul discului
+     * (Setări) s-ar activa imediat și discul n-ar rămâne deschis.
+     */
+    fun swallowOkAfterLongPress(pressPending: Boolean, longFired: Boolean): Boolean =
+        pressPending && longFired
+
     // ---------- discul mic circular de setări (clasic) ----------
 
     /** Direcția D-pad pe cercul meniului rotund. */

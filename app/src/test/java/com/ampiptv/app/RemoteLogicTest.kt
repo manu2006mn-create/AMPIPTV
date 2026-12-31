@@ -260,4 +260,15 @@ class RemoteLogicTest {
         // Apăsarea lungă pe OK nu se aplică în meniul rotund.
         assertFalse(RemoteLogic.longPressOkOpensMenu(round))
     }
+
+    @Test
+    fun `repetarile OK dupa deschiderea discului se inghit`() {
+        // Apăsare lungă declanșată: repeat DOWN + eliberarea se înghit,
+        // discul rămâne deschis (centrul nu se activează imediat).
+        assertTrue(RemoteLogic.swallowOkAfterLongPress(true, true))
+        // Apăsare scurtă sau nicio apăsare: OK funcționează normal.
+        assertFalse(RemoteLogic.swallowOkAfterLongPress(true, false))
+        assertFalse(RemoteLogic.swallowOkAfterLongPress(false, true))
+        assertFalse(RemoteLogic.swallowOkAfterLongPress(false, false))
+    }
 }
