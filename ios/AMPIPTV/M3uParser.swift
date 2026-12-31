@@ -300,6 +300,43 @@ enum VirtualChannelLogic {
         return end
     }
 
+    /// Momentul programat la care se termină episodul curent
+    /// (câmpul `sfarsit` din JSON). La trecerea automată cerem
+    /// serverului programul de la acest moment + 1s, ca să dea
+    /// episodul următor — altfel, cu genericul de final sărit
+    /// (ex. Simsala 30s), reîncărcarea cu „acum” ar da tot episodul
+    /// vechi, seek aproape de final și avans din nou: buclă de
+    /// reîncărcări care se vede ca blocare la finalul episodului.
+    static func episodeEndDate(fromJSON data: Data) -> Date? {
+        guard let object = try? JSONSerialization.jsonObject(with: data)
+                as? [String: Any],
+              let now = object["acum"] as? [String: Any],
+              let stamp = now["sfarsit"] as? String
+        else { return nil }
+        return ISO8601DateFormatter().date(from: stamp)
+    }
+
+    /// URL-ul canalului virtual pentru un moment dat din program
+    /// (parametrul `la`, respectat de server și la redirect, și la
+    /// JSON): episodul de la acel moment, nu cel de acum.
+    static func channelURL(_ url: String, at date: Date) -> String {
+        let separator = url.contains("?") ? "&" : "?"
+        let stamp = ISO8601DateFormatter().string(from: date)
+        let encoded = stamp.addingPercentEncoding(
+            withAllowedCharacters: .alphanumerics) ?? stamp
+        return url + separator + "la=" + encoded
+    }
+
+    /// Buffer înainte preferat (secunde). Canalul virtual e un
+    /// fișier MP4 redat de la un offset, nu un flux live: cu
+    /// bufferul mic de live (2s) redarea se bloca la orice
+    /// fluctuație de rețea, mai ales pe date mobile.
+    static func forwardBufferSeconds(isVirtualChannel: Bool,
+                                     section: ChannelSection) -> Double {
+        if isVirtualChannel { return 10 }
+        return section == .live ? 2 : 5
+    }
+
     /// A ajuns redarea la finalul efectiv al episodului virtual?
     static func shouldAdvance(positionSeconds: Double,
                               endSeconds: Double?) -> Bool {

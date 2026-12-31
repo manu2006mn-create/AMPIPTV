@@ -88,6 +88,14 @@ final class PlaybackController: NSObject, ObservableObject {
     /// înainte de genericul de final; nil = fără sărit final.
     private var virtualPlaybackEndSeconds: Double?
     private var virtualAdvanceInFlight = false
+    /// Sfârșitul programat al episodului virtual curent (din JSON):
+    /// la avans cerem episodul de după acest moment.
+    private var virtualEpisodeEndDate: Date?
+    /// Când a pornit item-ul curent: finalurile rapide se măsoară
+    /// în timp real de redare, nu în poziția din fișier (la canalul
+    /// virtual poziția e mare chiar și la o reîncărcare eșuată
+    /// imediat, deci protecția anti-buclă nu prindea nimic).
+    private var itemStartedAt: Date?
     private var pendingSeekTarget: Double?
     private var seekInFlightTarget: Double?
     private var loadingTimeoutTask: Task<Void, Never>?
@@ -131,7 +139,18 @@ final class PlaybackController: NSObject, ObservableObject {
         if channel?.favoriteKey != newChannel.favoriteKey {
             virtualQuickEndCount = 0
         }
-        guard let url = URL(string: newChannel.url) else { return false }
+        // La trecerea automată la episodul următor cerem serverului
+        // episodul de după sfârșitul programat al celui curent
+        // (parametrul `la`): cu genericul sărit, „acum” ar da tot
+        // episodul vechi și redarea s-ar bloca în reîncărcări.
+        let advanceDate: Date? = (virtualAdvance
+            && newChannel.isVirtualChannel)
+            ? virtualEpisodeEndDate?.addingTimeInterval(1)
+            : nil
+        let effectiveURL = advanceDate.map {
+            VirtualChannelLogic.channelURL(newChannel.url, at: $0)
+        } ?? newChannel.url
+        guard let url = URL(string: effectiveURL) else { return false }
         var headers: [String: String] = [:]
         if let userAgent = newChannel.userAgent, !userAgent.isEmpty {
             headers["User-Agent"] = userAgent
@@ -149,9 +168,12 @@ final class PlaybackController: NSObject, ObservableObject {
         // înainte 8s pentru tot), 5s la filme/VOD pentru stabilitate.
         // Pornirea imediată (playImmediately în resume()) rămâne.
         item.preferredForwardBufferDuration =
-            newChannel.section == .live ? 2 : 5
+            VirtualChannelLogic.forwardBufferSeconds(
+                isVirtualChannel: newChannel.isVirtualChannel,
+                section: newChannel.section)
         playGeneration += 1
         let generation = playGeneration
+        itemStartedAt = Date()
         wantsPlay = true
         isLoadingStream = true
         playbackErrorMessage = nil
@@ -189,7 +211,8 @@ final class PlaybackController: NSObject, ObservableObject {
         if newChannel.isVirtualChannel {
             fetchVirtualStartOffset(for: newChannel,
                                     generation: generation,
-                                    advance: virtualAdvance)
+                                    advance: virtualAdvance,
+                                    advanceDate: advanceDate)
         }
         attachLayers()
         resume()
@@ -268,8 +291,13 @@ final class PlaybackController: NSObject, ObservableObject {
             // Dacă rămâne în așteptare fără progres, reîncărcăm o dată.
             let generation = playGeneration
             let startTime = player?.currentTime().seconds ?? 0
+            // Canalul virtual e fișier MP4: la o blocare de rețea
+            // așteptăm bufferul (10s) înainte de reîncărcare, altfel
+            // reîncărcarea + seek-ul la offset repetă blocarea.
+            let stallWait: UInt64 = channel.isVirtualChannel
+                ? 12_000_000_000 : 4_000_000_000
             Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                try? await Task.sleep(nanoseconds: stallWait)
                 guard let self, generation == self.playGeneration,
                       self.wantsPlay,
                       UIApplication.shared.applicationState == .active,
@@ -589,12 +617,15 @@ final class PlaybackController: NSObject, ObservableObject {
         performSeek(to: target)
     }
 
-    private func performSeek(to target: Double) {
+    private func performSeek(to target: Double,
+                             toleranceBeforeSeconds: Double = 0) {
         guard let player else { return }
         seekInFlightTarget = target
         let wasPlaying = wantsPlay
         player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
-                    toleranceBefore: .zero,
+                    toleranceBefore: CMTime(
+                        seconds: toleranceBeforeSeconds,
+                        preferredTimescale: 600),
                     toleranceAfter: CMTime(seconds: 0.5,
                                            preferredTimescale: 600)) {
             [weak self] finished in
@@ -786,7 +817,11 @@ final class PlaybackController: NSObject, ObservableObject {
                     self.updatePlaybackTimes()
                     if let pending = self.pendingSeekTarget {
                         self.pendingSeekTarget = nil
-                        self.performSeek(to: pending)
+                        self.performSeek(
+                            to: pending,
+                            toleranceBeforeSeconds:
+                                self.channel?.isVirtualChannel == true
+                                ? 5 : 0)
                     }
                     if self.wantsPlay { self.resume() }
                 case .failed:
@@ -828,15 +863,18 @@ final class PlaybackController: NSObject, ObservableObject {
     /// Fragmentul #t din redirect nu e respectat de AVPlayer.
     private func fetchVirtualStartOffset(for channel: Channel,
                                          generation: Int,
-                                         advance: Bool = false) {
+                                         advance: Bool = false,
+                                         advanceDate: Date? = nil) {
         let separator = channel.url.contains("?") ? "&" : "?"
-        // La trecerea automată cerem programul de peste 2 secunde,
-        // ca serverul să dea episodul următor, nu tot episodul care
-        // tocmai se termină.
+        // La trecerea automată cerem programul de după sfârșitul
+        // programat al episodului curent (același moment ca la
+        // redirectul fișierului), ca serverul să dea episodul
+        // următor, nu tot episodul care tocmai se termină.
         let la: String
         if advance {
-            let stamp = ISO8601DateFormatter().string(
-                from: Date().addingTimeInterval(2))
+            let moment = advanceDate
+                ?? Date().addingTimeInterval(2)
+            let stamp = ISO8601DateFormatter().string(from: moment)
             la = "&la=" + (stamp.addingPercentEncoding(
                 withAllowedCharacters: .alphanumerics) ?? stamp)
         } else {
@@ -854,6 +892,8 @@ final class PlaybackController: NSObject, ObservableObject {
             else { return }
             self.virtualPlaybackEndSeconds = VirtualChannelLogic
                 .playbackEndSeconds(fromJSON: data)
+            self.virtualEpisodeEndDate = VirtualChannelLogic
+                .episodeEndDate(fromJSON: data)
             guard let offset = VirtualChannelLogic
                     .startOffsetSeconds(fromJSON: data),
                   offset > 0
@@ -862,7 +902,11 @@ final class PlaybackController: NSObject, ObservableObject {
                 // Item deja gata: seek doar dacă suntem mult în urmă
                 // (altfel am deranja redarea deja ajunsă la offset).
                 if self.currentTimeSeconds < offset - 2 {
-                    self.performSeek(to: offset)
+                    // Toleranță înainte: seek-ul exact (toleranță 0)
+                    // în MP4 vechi cu keyframe-uri rare bloca
+                    // pornirea episodului.
+                    self.performSeek(to: offset,
+                                     toleranceBeforeSeconds: 5)
                 }
             } else {
                 self.pendingSeekTarget = offset
@@ -878,7 +922,11 @@ final class PlaybackController: NSObject, ObservableObject {
     /// înainte. Protecție anti-buclă în VirtualChannelLogic.
     private func handlePlaybackEnded() {
         guard let channel, wantsPlay else { return }
-        let played = player?.currentTime().seconds ?? currentTimeSeconds
+        // Timp real de la pornirea item-ului, nu poziția din fișier:
+        // la canalul virtual poziția e mare și la o reîncărcare care
+        // se termină imediat, deci bucla nu era detectată.
+        let played = itemStartedAt.map { Date().timeIntervalSince($0) }
+            ?? (player?.currentTime().seconds ?? currentTimeSeconds)
         let (action, nextCount) = VirtualChannelLogic.endAction(
             isVirtualChannel: channel.isVirtualChannel,
             playedSeconds: played.isFinite ? played : 0,

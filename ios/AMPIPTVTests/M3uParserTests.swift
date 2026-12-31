@@ -196,4 +196,28 @@ final class M3uParserTests: XCTestCase {
         XCTAssertFalse(VirtualChannelLogic.shouldAdvance(
             positionSeconds: 2000, endSeconds: nil))
     }
+
+    func testVirtualAdvanceAsksServerForNextEpisodeMoment() {
+        // Sfârșitul programat din JSON + URL cu `la` după el:
+        // serverul dă episodul următor, nu tot cel vechi (blocarea
+        // la finalul episodului Simsala Grimm).
+        let json = Data(#"{"acum":{"offsetSecunde":1485,"sfarsit":"2026-12-31T00:11:37Z"}}"#.utf8)
+        let end = VirtualChannelLogic.episodeEndDate(fromJSON: json)
+        XCTAssertNotNil(end)
+        let url = VirtualChannelLogic.channelURL(
+            "https://exemplu.ro/canal/simsala-grimm?token=<redacted>",
+            at: end!.addingTimeInterval(1))
+        XCTAssertTrue(url.contains("&la=2026-12-31T00%3A11%3A38Z"))
+        XCTAssertNil(VirtualChannelLogic.episodeEndDate(
+            fromJSON: Data("{}".utf8)))
+    }
+
+    func testVirtualChannelBufferIsNotLiveBuffer() {
+        XCTAssertEqual(VirtualChannelLogic.forwardBufferSeconds(
+            isVirtualChannel: true, section: .live), 10)
+        XCTAssertEqual(VirtualChannelLogic.forwardBufferSeconds(
+            isVirtualChannel: false, section: .live), 2)
+        XCTAssertEqual(VirtualChannelLogic.forwardBufferSeconds(
+            isVirtualChannel: false, section: .movies), 5)
+    }
 }
