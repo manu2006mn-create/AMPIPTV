@@ -203,3 +203,5 @@ Permite instalarea din surse necunoscute pentru Downloader, dacă ți se cere.
 - Continuare vizionare (VOD) de unde ai rămas.
 - Reconectare automată la căderea streamului.
 - Keystore propriu de semnare pentru distribuție.
+
+<!-- rebuild 1.2.9 semnare stabila: 2026-12-31 dupa re-adaugarea tuturor secretelor -->
