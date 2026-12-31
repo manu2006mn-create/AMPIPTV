@@ -43,11 +43,13 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -60,7 +62,7 @@ import java.util.Locale
 import java.util.concurrent.Executors
 
 /**
- * AMPIPTV — varianta clasică Smart TV (1.2.7), o singură activitate.
+ * AMPIPTV — varianta clasică Smart TV (1.2.9), o singură activitate.
  *
  * Modelul cerut de Manu (video clasic tip Smart IPTV): imaginea canalului
  * e fullscreen în fundal tot timpul, fără ecran Acasă cu hero/carduri.
@@ -77,9 +79,11 @@ import java.util.concurrent.Executors
  * debounce, iar saltul se poate face pe pagini sau la număr din meniu,
  * cu tastatura pe ecran (telecomanda Thomson a lui Manu nu are cifre,
  * taste colorate sau MENU/CC: OK, Back, TV, gear, CH, D-pad; vezi
- * RemoteLogic). Apăsarea lungă pe OK deschide meniul canalului, iar
- * meniul principal e ROTUND (ca în Smart IPTV clasic): butoane rotunde
- * în cerc în jurul logo-ului, peste imagine, navigare D-pad geometrică.
+ * RemoteLogic). OK scurt în redare deschide lista clasică; apăsarea
+ * lungă pe OK deschide discul mic circular de setări din referința
+ * lui Manu (Format sus, Program dreapta, Play-Pauză jos, Audio
+ * stânga, Setări în centru), peste imagine, navigare D-pad geometrică.
+ * În listă, apăsarea lungă pe OK deschide acțiunile canalului.
  *
  * Activarea rămâne doar prin e-mail + panoul administratorului, ca
  * înainte. Nu există adăugare de playlist, Xtream, cod TV, Premium, Lock
@@ -102,6 +106,8 @@ class MainActivity : AppCompatActivity() {
     private val io = Executors.newSingleThreadExecutor()
     /** Fir separat pentru EPG: descărcarea/parsarea nu blochează redarea. */
     private val epgIo = Executors.newSingleThreadExecutor()
+    /** Fir separat pentru preîncărcarea vecinilor (fast-zap). */
+    private val prefetchIo = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
 
     private var screen: Screen = Screen.ACTIVATION
@@ -153,6 +159,13 @@ class MainActivity : AppCompatActivity() {
     // „prima imagine după X ms”.
     private var mediaPrepareStartedAtMs: Long = 0L
     private var firstFrameLoggedForLoad: Boolean = true
+    // Fast-zap: preîncărcare vecini + plafon adaptiv inițial.
+    private var prefetchGeneration = 0
+    private val prefetchedAtMs = mutableMapOf<String, Long>()
+    private var adaptiveRampRunnable: Runnable? = null
+    private var currentLoadPrefetched = false
+    private var currentLoadAdaptive = false
+    private var playlistSyncInFlight = false
     private var cachedSubtitleUrl: String? = null
     private var cachedSubtitleContent: String? = null
     private var programmeDayOffset = 0
@@ -175,6 +188,7 @@ class MainActivity : AppCompatActivity() {
     private var roundButtons: List<View> = emptyList()
     private var roundCenterLabel: TextView? = null
     private var roundSelection: Int = 0
+    private var roundLabelPill: TextView? = null
 
     // Starea panourilor deschise (pentru taste + actualizări ieftine).
     private var channelAdapter: ClassicChannelAdapter? = null
@@ -213,7 +227,14 @@ class MainActivity : AppCompatActivity() {
     private var lastAccessCheckMs = 0L
     private val accessCheckRunnable = object : Runnable {
         override fun run() {
-            checkAccessInBackground()
+            // Reîncărcare automată periodică (Auto): lista se aduce
+            // singură, fără intervenție și fără oprirea redării;
+            // verificarea de acces e inclusă în sincronizare.
+            if (store.reloadOnStart()) {
+                syncPlaylistInBackground()
+            } else {
+                checkAccessInBackground()
+            }
             main.postDelayed(this, ACCESS_CHECK_INTERVAL_MS)
         }
     }
@@ -309,6 +330,15 @@ class MainActivity : AppCompatActivity() {
         ) {
             checkAccessInBackground()
         }
+        // Revenire din fundal/trezire: lista se reîncarcă automat
+        // dacă a trecut intervalul, fără să întrerupă redarea.
+        if (screen == Screen.TV && ClassicLogic.autoReloadDue(
+                store.reloadOnStart(), store.lastPlaylistReloadAt(),
+                System.currentTimeMillis(), ACCESS_CHECK_INTERVAL_MS
+            )
+        ) {
+            syncPlaylistInBackground()
+        }
     }
 
     override fun onDestroy() {
@@ -322,6 +352,7 @@ class MainActivity : AppCompatActivity() {
         cancelPlaybackTimeout()
         io.shutdownNow()
         epgIo.shutdownNow()
+        prefetchIo.shutdownNow()
         super.onDestroy()
     }
 
@@ -1094,7 +1125,10 @@ class MainActivity : AppCompatActivity() {
      * e pornită). Parsarea e în fundal; redarea curentă nu se întrerupe.
      */
     private fun syncPlaylistInBackground() {
+        if (playlistSyncInFlight) return
+        playlistSyncInFlight = true
         io.execute {
+            try {
             val client = ActivationClient(store)
             val status = client.status()
             if (status is ActivationResult.Active && !status.accessActive) {
@@ -1119,12 +1153,16 @@ class MainActivity : AppCompatActivity() {
                     val parsed = M3uParser.parse(result.content)
                     if (parsed.isNotEmpty()) {
                         store.savePlaylist(result.content, null)
+                        store.markPlaylistReloaded()
                         main.post {
                             applyRefreshedChannels(parsed)
                             loadEpgInBackground()
                         }
                     }
                 }
+            }
+            } finally {
+                playlistSyncInFlight = false
             }
         }
     }
@@ -1138,6 +1176,7 @@ class MainActivity : AppCompatActivity() {
                     val parsed = M3uParser.parse(result.content)
                     if (parsed.isNotEmpty()) {
                         store.savePlaylist(result.content, null)
+                        store.markPlaylistReloaded()
                         main.post {
                             applyRefreshedChannels(parsed)
                             toast("Listă actualizată: ${channels.size} canale")
@@ -1174,11 +1213,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * Aplică o listă nouă fără să întrerupă redarea: contextul curent se
-     * reconstruiește după titlu/grup, canalul redat se regăsește după cheie.
+     * Aplică o listă nouă fără să întrerupă redarea curentă: playerul
+     * nu e atins deloc, contextul se reconstruiește după titlu/grup,
+     * canalul redat și selecția se regăsesc după cheie. Dacă un canal
+     * a dispărut din listă, imaginea continuă până alege utilizatorul
+     * altul (indexul redat devine -1, fără oprire forțată).
      */
     private fun applyRefreshedChannels(parsed: List<Channel>) {
         val playingKey = currentChannel()?.favoriteKey
+        val selectedKey = context?.items?.getOrNull(listSelection)?.favoriteKey
         val oldTitle = context?.title
         val oldEntryName = context?.entry?.name
         setChannels(parsed)
@@ -1200,7 +1243,8 @@ class MainActivity : AppCompatActivity() {
             }
         }
         playingIndex = ClassicLogic.indexOfKey(context?.items.orEmpty(), playingKey)
-        listSelection = playingIndex.coerceAtLeast(0)
+        listSelection = ClassicLogic.indexOfKey(context?.items.orEmpty(), selectedKey)
+            .takeIf { it >= 0 } ?: playingIndex.coerceAtLeast(0)
         when (overlay) {
             Overlay.CHANNELS -> openChannelList()
             Overlay.GROUPS -> openGroups()
@@ -1289,7 +1333,7 @@ class MainActivity : AppCompatActivity() {
             ).apply { gravity = Gravity.CENTER_HORIZONTAL }
         })
         backdrop.addView(label(
-            "Apasă OK pentru lista de canale", 16f, textDim
+            "OK: lista de canale · Ține OK apăsat: setări circulare", 16f, textDim
         ).apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(16), 0, 0)
@@ -1303,6 +1347,7 @@ class MainActivity : AppCompatActivity() {
             // Fără controller Media3: comenzile clasice sunt pe taste +
             // bara de info subțire de jos (compactă, translucidă).
             useController = false
+            resizeMode = aspectResizeMode(store.aspectModeIndex())
             setKeepContentOnPlayerReset(store.switchTypeIndex() == 1)
             subtitleView?.apply {
                 setStyle(
@@ -1394,7 +1439,10 @@ class MainActivity : AppCompatActivity() {
             )
         }
         val title = label("", 22f, textMain, bold = true, maxLines = 1)
-        val programme = label("", 15f, accent, maxLines = 1)
+        val programme = label(
+            "", 15f, ClassicLogic.epgTextColor(store.epgTextColorIndex()).argb,
+            maxLines = 1
+        )
         texts.addView(title)
         texts.addView(programme)
         row.addView(texts)
@@ -1420,7 +1468,7 @@ class MainActivity : AppCompatActivity() {
                 ).apply { marginStart = dp(8) }
                 setOnClickListener { action() }
             }
-        row.addView(infoButton("◎ Meniu rotund") { showPlayerMenu() })
+        row.addView(infoButton("◎ Setări circulare") { showPlayerMenu() })
         row.addView(infoButton("Canale") { openChannelList() })
         row.addView(infoButton("Grupuri") { openGroups() })
         row.addView(infoButton("Program") { toggleProgrammePanel() })
@@ -1473,7 +1521,7 @@ class MainActivity : AppCompatActivity() {
     private fun updateInfoBar() {
         val channel = currentChannel() ?: run {
             infoTitle?.text = "AMPIPTV"
-            infoProgramme?.text = "Apasă OK pentru lista de canale"
+            infoProgramme?.text = "OK: lista de canale · Ține OK: setări circulare"
             return
         }
         val badge = ClassicLogic.qualityBadge(channel.name)
@@ -1481,7 +1529,9 @@ class MainActivity : AppCompatActivity() {
         val star = if (channel.favoriteKey in favorites) "  ★" else ""
         val display = ClassicLogic.cleanDisplayTitle(channel.name)
         infoTitle?.text = "${playingIndex + 1}. ${display.title}$badge$star"
-        infoProgramme?.setTextColor(accent)
+        infoProgramme?.setTextColor(
+            ClassicLogic.epgTextColor(store.epgTextColorIndex()).argb
+        )
         val now = epgNow(channel)
         infoProgramme?.text = when {
             now != null -> "▶ ${now.title} · ${formatTime(now.startMs)}–" +
@@ -1489,7 +1539,7 @@ class MainActivity : AppCompatActivity() {
             channel.section == Section.LIVE ->
                 "Program indisponibil · ${channel.group}"
             channel.subtitleUrl != null ->
-                "${channel.group} · subtitrare română (ține OK apăsat: Meniu)" +
+                "${channel.group} · subtitrare română (în listă, ține OK: acțiuni)" +
                     (display.durationLabel?.let { " · $it" } ?: "")
             display.durationLabel != null ->
                 "${channel.group} · ${display.durationLabel}"
@@ -1620,14 +1670,14 @@ class MainActivity : AppCompatActivity() {
                 setOnClickListener { action() }
             })
         }
-        actionButton("◎ Meniu rotund") { showPlayerMenu() }
+        actionButton("◎ Setări circulare") { showPlayerMenu() }
         actionButton("TV Grupuri") { openGroups() }
         actionButton("⚙ Setări") { openSettings() }
         actionButton("Căutare") { openSearch() }
         box.addView(row)
         box.addView(label(
-            "OK: listă / redă  ·  Ține OK apăsat: meniu canal  ·  " +
-                "Meniu rotund: butonul ◎  ·  " +
+            "OK: listă / redă  ·  În redare ține OK: setări circulare  ·  " +
+                "În listă ține OK: acțiuni canal  ·  " +
                 "Back: închide  ·  ◀ ▶: " +
                 (if (store.lrButtonsIndex() == 1) "schimbă grupul"
                 else "pagină") +
@@ -1862,16 +1912,10 @@ class MainActivity : AppCompatActivity() {
      */
     private fun switchGroupBy(delta: Int) {
         if (groupEntries.isEmpty()) return
-        val total = groupEntries.size + 1 // + Favorite
-        val current = when (context?.title) {
-            FAVORITES_TITLE -> groupEntries.size
-            else -> groupEntries.indexOfFirst { it.name == context?.title }
-        }
-        val next = if (current < 0) {
-            if (delta > 0) 0 else total - 1
-        } else {
-            ClassicLogic.wrapIndex(current, delta, total)
-        }
+        val next = ClassicLogic.nextGroupIndex(
+            context?.title, groupEntries.map { it.name },
+            FAVORITES_TITLE, delta
+        )
         pickGroup(next)
         toast(context?.title ?: "")
     }
@@ -1910,6 +1954,34 @@ class MainActivity : AppCompatActivity() {
             }
         ),
         SettingRow(
+            title = "Format imagine",
+            value = { ClassicLogic.aspectMode(store.aspectModeIndex()) },
+            onLeftRight = { delta -> cycleAspectMode(delta) }
+        ),
+        SettingRow(
+            title = "Rată de reîmprospătare afișaj",
+            value = { if (store.displayRefreshAuto()) "Auto" else "Oprit" },
+            onLeftRight = {
+                val enabled = !store.displayRefreshAuto()
+                store.setDisplayRefreshAuto(enabled)
+                if (!enabled) resetDisplayRefreshRate()
+                toast(
+                    if (enabled) "Rată afișaj: Auto (după canal)"
+                    else "Rată afișaj: Oprit"
+                )
+            }
+        ),
+        SettingRow(
+            title = "Pistă audio",
+            value = { "Alege" },
+            onOk = { showTrackDialog(C.TRACK_TYPE_AUDIO) }
+        ),
+        SettingRow(
+            title = "Subtitrări",
+            value = { "Alege" },
+            onOk = { showTrackDialog(C.TRACK_TYPE_TEXT) }
+        ),
+        SettingRow(
             title = "Butoane Stânga/Dreapta în listă",
             value = { ClassicLogic.lrButtonMode(store.lrButtonsIndex()) },
             onLeftRight = { delta ->
@@ -1929,9 +2001,25 @@ class MainActivity : AppCompatActivity() {
         ),
         SettingRow(
             title = "Reîncărcare listă la pornire",
-            value = { if (store.reloadOnStart()) "Pornită" else "Oprită" },
+            value = { if (store.reloadOnStart()) "Auto" else "Oprit" },
             onLeftRight = {
-                store.setReloadOnStart(!store.reloadOnStart())
+                val enabled = !store.reloadOnStart()
+                store.setReloadOnStart(enabled)
+                toast(
+                    if (enabled) {
+                        "Lista se reîncarcă automat la pornire și periodic"
+                    } else {
+                        "Reîncărcare automată oprită"
+                    }
+                )
+                if (enabled) syncPlaylistInBackground()
+            }
+        ),
+        SettingRow(
+            title = "Pornire automată la boot/trezire",
+            value = { if (store.autostartOnBoot()) "Pornită" else "Oprită" },
+            onLeftRight = {
+                store.setAutostartOnBoot(!store.autostartOnBoot())
             }
         ),
         SettingRow(
@@ -1947,6 +2035,21 @@ class MainActivity : AppCompatActivity() {
                 accent = ClassicLogic.themeShade(next).accentArgb
                 // Redesenează panoul cu noua nuanță (linii de selecție etc.).
                 openSettings()
+            }
+        ),
+        SettingRow(
+            title = "Culoare text EPG",
+            value = {
+                ClassicLogic.epgTextColor(store.epgTextColorIndex()).label
+            },
+            onLeftRight = { delta ->
+                val next = ClassicLogic.cycleIndex(
+                    store.epgTextColorIndex(), delta,
+                    ClassicLogic.EPG_TEXT_COLORS.size
+                )
+                store.setEpgTextColorIndex(next)
+                channelAdapter?.notifyDataSetChanged()
+                updateInfoBar()
             }
         ),
         SettingRow(
@@ -1975,6 +2078,39 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         ),
+        // Nivelul doi din discul circular: navigarea, fără a aglomera discul.
+        SettingRow(
+            title = "Canale",
+            value = { "${channels.size} canale" },
+            onOk = {
+                listSelection = playingIndex.coerceAtLeast(0)
+                openChannelList()
+            }
+        ),
+        SettingRow(
+            title = "Grupuri",
+            value = { "${groupEntries.size} grupuri" },
+            onOk = { openGroups() }
+        ),
+        SettingRow(
+            title = "Favorite",
+            value = {
+                "${channels.count { it.favoriteKey in favorites }} favorite"
+            },
+            onOk = {
+                sortAz = false
+                val playingKey = currentChannel()?.favoriteKey
+                context = favoritesContext()
+                playingIndex = ClassicLogic.indexOfKey(context!!.items, playingKey)
+                listSelection = playingIndex.coerceAtLeast(0)
+                openChannelList()
+            }
+        ),
+        SettingRow(
+            title = "Căutare",
+            value = { "caută canal" },
+            onOk = { openSearch() }
+        ),
         SettingRow(
             title = "Sincronizare traducere",
             value = {
@@ -1996,8 +2132,13 @@ class MainActivity : AppCompatActivity() {
             onOk = { showAccountDialog() }
         ),
         SettingRow(
-            title = "Reîmprospătează lista",
-            value = { "${channels.size} canale" },
+            title = "Informații dispozitiv / ajutor",
+            value = { "AMPIPTV ${installedVersionName()}" },
+            onOk = { showDeviceInfoDialog() }
+        ),
+        SettingRow(
+            title = "Reîncarcă lista acum",
+            value = { lastReloadLabel() },
             onOk = { refreshPlaylistFromServer() }
         ),
         SettingRow(
@@ -2006,16 +2147,94 @@ class MainActivity : AppCompatActivity() {
             onOk = { checkForUpdate(manual = true) }
         ),
         SettingRow(
-            title = "Informații dispozitiv / versiune",
-            value = { "${Build.MODEL} · AMPIPTV ${installedVersionName()}" },
-            onOk = { showDeviceInfoDialog() }
-        ),
-        SettingRow(
             title = "Ajutor taste",
             value = { "telecomandă" },
             onOk = { showHelpDialog() }
         )
     )
+
+    /** Data/ora ultimei reîncărcări a listei, ca în referință. */
+    private fun lastReloadLabel(): String {
+        val at = store.lastPlaylistReloadAt()
+        if (at <= 0L) return "niciodată"
+        return SimpleDateFormat("dd.MM HH:mm", Locale("ro")).format(Date(at))
+    }
+
+    /** Modul Media3 pentru formatul de imagine ales. */
+    private fun aspectResizeMode(index: Int): Int = when (
+        index.coerceIn(0, ClassicLogic.ASPECT_MODES.lastIndex)
+    ) {
+        1 -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+        2 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+        else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+    }
+
+    /** Schimbă formatul imaginii (disc sus / Setări), memorat. */
+    private fun cycleAspectMode(delta: Int) {
+        val next = ClassicLogic.cycleIndex(
+            store.aspectModeIndex(), delta, ClassicLogic.ASPECT_MODES.size
+        )
+        store.setAspectModeIndex(next)
+        playerView?.resizeMode = aspectResizeMode(next)
+        toast("Format imagine: ${ClassicLogic.aspectMode(next)}")
+    }
+
+    private fun resetDisplayRefreshRate() {
+        try {
+            val attrs = window.attributes
+            attrs.preferredRefreshRate = 0f
+            window.attributes = attrs
+        } catch (_: Exception) {
+            // Afișajul nu acceptă schimbarea: rămâne rata sistemului.
+        }
+    }
+
+    /**
+     * Panoul de Setări ca în referința lui Manu: dreptunghi
+     * semitransparent închis, centrat peste imagine, rânduri
+     * etichetă stânga / valoare deschisă dreapta cu ◀ ▶, rândul
+     * selectat subliniat sus/jos (albastru-argintiu AMPIPTV).
+     */
+    private fun buildSettingsPanel(content: View, footer: View): View {
+        val widthPx = (resources.displayMetrics.widthPixels * 0.64f).toInt()
+        val heightPx = (resources.displayMetrics.heightPixels * 0.84f).toInt()
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                setColor(panelColor)
+                setStroke(dp(2), silver)
+                cornerRadius = dp(4).toFloat()
+            }
+            layoutParams = FrameLayout.LayoutParams(
+                widthPx, heightPx, Gravity.CENTER
+            )
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(22), dp(14), dp(22), dp(10))
+        }
+        header.addView(label("Setări", 23f, textMain, bold = true).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+            )
+        })
+        header.addView(label(
+            formatTime(System.currentTimeMillis()), 17f, silver, bold = true
+        ))
+        panel.addView(header)
+        panel.addView(View(this).apply {
+            setBackgroundColor(accent)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(2)
+            )
+        })
+        panel.addView(content, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+        ))
+        panel.addView(footer)
+        return panel
+    }
 
     private fun openSettings() {
         val rows = settingRows()
@@ -2052,7 +2271,7 @@ class MainActivity : AppCompatActivity() {
         ).apply { setPadding(dp(20), dp(4), dp(20), dp(14)) })
 
         showPanel(
-            buildPanel("Setări", list, footer, headerStar = false),
+            buildSettingsPanel(list, footer),
             Overlay.SETTINGS
         )
         (list.layoutManager as? LinearLayoutManager)
@@ -2151,24 +2370,23 @@ class MainActivity : AppCompatActivity() {
             .setMessage(
                 "OK (butonul central): lista de canale; în listă, OK pe " +
                     "canal îl redă și închide lista.\n" +
-                    "Ține OK apăsat pe un canal: meniu cu Favorite, " +
-                    "Program (EPG), Info, Grupuri, A-Z, Căutare, salt la " +
-                    "număr, Subtitrări și Sincronizare traducere.\n" +
-                    "Meniul principal ROTUND (butoane în cerc în jurul " +
-                    "logo-ului, ca în Smart IPTV clasic): butonul " +
-                    "„◎ Meniu rotund” din bara de jos / din panouri sau " +
-                    "„Meniu principal (rotund)” din meniul canalului. " +
-                    "D-pad-ul mută selecția la butonul cel mai apropiat " +
-                    "în direcția apăsată, OK deschide, Back închide " +
+                    "Ține OK apăsat în redare: discul mic circular de " +
+                    "setări (Format sus, Program dreapta, Play-Pauză " +
+                    "jos, Audio stânga, Setări în centru). D-pad-ul " +
+                    "mută selecția pe disc, OK alege, Back închide " +
                     "fără să oprească redarea.\n" +
+                    "Ține OK apăsat pe un canal din listă: acțiuni cu " +
+                    "Favorite, Program (EPG), Info, Grupuri, A-Z, " +
+                    "Căutare, salt la număr, Subtitrări și " +
+                    "Sincronizare traducere.\n" +
                     "Back (săgeata): închide panoul, redarea continuă.\n" +
                     "Sus/Jos în imagine: canalul anterior/următor; în " +
-                    "listă: navigare. Stânga/Dreapta în listă: pagină " +
-                    "întreagă; la filme: −10s/+10s.\n" +
+                    "listă: navigare. Stânga/Dreapta în listă schimbă " +
+                    "grupul (setare implicită); la filme: −10s/+10s.\n" +
                     "CH▲/CH▼: canalul următor/anterior, oriunde.\n" +
                     "Butonul TV: Grupuri. Rotița ⚙: Setări (dacă sistemul " +
-                    "o deschide pe ale lui, Setările sunt și în meniul " +
-                    "de la apăsarea lungă pe OK).\n" +
+                    "o deschide pe ale lui, Setările sunt în centrul " +
+                    "discului de la apăsarea lungă pe OK).\n" +
                     "Căutarea și saltul la număr folosesc tastatura de " +
                     "pe ecran, din meniu."
             )
@@ -2373,67 +2591,72 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ---------- meniul principal ROTUND (clasic Smart IPTV) ----------
+    // ---------- discul mic circular de setări (referința lui Manu) ----------
     /**
-     * Meniul principal rotund cerut de Manu („acel meniu rotund cum ai
-     * pe Smart IPTV, cel clasic”): butoane rotunde dispuse în cerc în
-     * jurul logo-ului AMPIPTV, peste imaginea care continuă să ruleze.
-     * Înlocuiește vechiul dialog-listă. Se deschide din butonul
-     * „◎ Meniu rotund” (bara de info / panouri), din „Meniu principal
-     * (rotund)” din meniul canalului (apăsare lungă OK — telecomanda
-     * Thomson nu are MENU) sau cu tasta MENU unde există. D-pad-ul mută
-     * selecția geometric, la butonul cel mai apropiat în direcția
-     * apăsată (RemoteLogic.nextOnCircle), OK deschide, Back închide
+     * Discul mic circular cerut de Manu („când țin apăsat mult pe OK
+     * se deschide setările. Circular rotund”): peste imaginea
+     * fullscreen, în centru, un disc semitransparent închis cu
+     * iconițe pe margine — Format/aspect sus, Program/ceas dreapta,
+     * Play-Pauză jos, Audio/muzică stânga — și cheia de Setări în
+     * centru, selectată inițial cu inel deschis. OK scurt rămâne
+     * lista clasică; discul se deschide cu apăsare lungă pe OK în
+     * redare (telecomanda Thomson nu are MENU), din butonul
+     * „◎ Setări circulare” sau cu MENU unde există. Canale/Grupuri/
+     * Ghid/Favorite/Căutare/Subtitrări sunt în panoul Setări (nivelul
+     * doi), ca discul să rămână mic ca în poză. D-pad geometric
+     * (RemoteLogic.nextOnCircle pe playerDiscPositions), Back închide
      * fără să oprească redarea.
      */
     private class RoundEntry(
         val label: String,
         val iconRes: Int,
+        val keepOpen: Boolean = false,
         val action: () -> Unit
     )
 
-    /** Intrările cercului, în sensul acelor de ceasornic, de sus. */
+    /**
+     * Intrările discului: 0 centru Setări, 1 sus Format, 2 dreapta
+     * Program, 3 jos Play-Pauză, 4 stânga Audio. Etichetele sunt
+     * dinamice (formatul curent, Redare/Pauză după stare).
+     */
     private fun roundEntries(): List<RoundEntry> = listOf(
-        RoundEntry("Canale", R.drawable.ic_home) {
-            listSelection = playingIndex.coerceAtLeast(0)
-            openChannelList()
-        },
-        RoundEntry("Grupuri", R.drawable.ic_group) { openGroups() },
-        RoundEntry("Ghid TV", R.drawable.ic_guide) {
+        RoundEntry("Setări", R.drawable.ic_wrench) { openSettings() },
+        RoundEntry(
+            "Format: ${ClassicLogic.aspectMode(store.aspectModeIndex())}",
+            R.drawable.ic_aspect, keepOpen = true
+        ) { cycleAspectMode(1) },
+        RoundEntry("Program", R.drawable.ic_clock) {
             showInfoBar()
             toggleProgrammePanel()
         },
-        RoundEntry("Favorite", R.drawable.ic_favorite) {
-            sortAz = false
-            val playingKey = currentChannel()?.favoriteKey
-            context = favoritesContext()
-            playingIndex = ClassicLogic.indexOfKey(context!!.items, playingKey)
-            listSelection = playingIndex.coerceAtLeast(0)
-            openChannelList()
+        RoundEntry(
+            if (player?.playWhenReady == true) "Pauză" else "Redare",
+            R.drawable.ic_play_pause, keepOpen = true
+        ) {
+            if (currentChannel() == null) {
+                toast("Pornește întâi un canal.")
+            } else {
+                togglePlayPause()
+            }
         },
-        RoundEntry("Căutare", R.drawable.ic_search) { openSearch() },
-        RoundEntry("Subtitrări", R.drawable.ic_subtitles) {
-            showInfoBar()
-            showTrackDialog(C.TRACK_TYPE_TEXT)
-        },
-        RoundEntry("Audio", R.drawable.ic_audio) {
+        RoundEntry("Audio", R.drawable.ic_music) {
             showInfoBar()
             showTrackDialog(C.TRACK_TYPE_AUDIO)
-        },
-        RoundEntry("Setări", R.drawable.ic_settings) { openSettings() }
+        }
     )
 
     private fun showPlayerMenu() {
-        // Tasta MENU / butonul, cu meniul deja deschis: îl închide.
+        // Tasta MENU / butonul, cu discul deja deschis: îl închide.
         if (overlay == Overlay.ROUND_MENU) {
             closePanel()
             return
         }
         val frame = tvFrame ?: return
         val entries = roundEntries()
-        if (roundSelection !in entries.indices) roundSelection = 0
+        // Ca în poză: centrul (Setări) e selectat la deschidere.
+        roundSelection = 0
 
-        // Meniul rotund înlocuiește panoul deschis, ca panourile între ele.
+        // Discul înlocuiește panoul deschis, ca panourile între ele.
         panelView?.let { frame.removeView(it) }
         panelView = null
         programmePanel?.let { frame.removeView(it) }
@@ -2448,78 +2671,59 @@ class MainActivity : AppCompatActivity() {
         val minDim = minOf(widthPx, heightPx).toFloat()
         val centerX = widthPx / 2f
         val centerY = heightPx / 2f
-        val radius = minDim * 0.335f
-        val buttonSize = (minDim * 0.205f).toInt()
-        val centerSize = (minDim * 0.34f).toInt()
+        // Disc mic, ca în referință (~30% din înălțimea ecranului).
+        val discSize = (minDim * 0.30f).toInt()
+        val centerButtonSize = (discSize * 0.40f).toInt()
+        val edgeButtonSize = (discSize * 0.26f).toInt()
+        val radius = discSize * 0.335f
 
         val root = FrameLayout(this).apply {
-            setBackgroundColor(Color.argb(175, 4, 10, 20))
+            // Fără întunecare pe tot ecranul: imaginea rămâne vizibilă.
+            setBackgroundColor(Color.TRANSPARENT)
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
             isClickable = true
-            // Atingere în afara butoanelor: închide, redarea continuă.
+            // Atingere în afara discului: închide, redarea continuă.
             setOnClickListener { closePanel() }
         }
 
-        // Discul central cu logo-ul AMPIPTV + intrarea selectată.
-        val center = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
+        // Discul semitransparent închis, centrat.
+        val disc = View(this).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.argb(225, 6, 16, 30))
-                setStroke(dp(2), separatorColor)
+                setColor(Color.argb(205, 4, 10, 20))
+                setStroke(dp(2), Color.argb(180, 201, 214, 232))
             }
-            setPadding(dp(18), dp(14), dp(18), dp(14))
             layoutParams = FrameLayout.LayoutParams(
-                centerSize, centerSize, Gravity.TOP or Gravity.START
+                discSize, discSize, Gravity.TOP or Gravity.START
             ).apply {
-                leftMargin = (centerX - centerSize / 2f).toInt()
-                topMargin = (centerY - centerSize / 2f).toInt()
+                leftMargin = (centerX - discSize / 2f).toInt()
+                topMargin = (centerY - discSize / 2f).toInt()
             }
+            isClickable = true
+            setOnClickListener { /* atinge discul: nu închide */ }
         }
-        center.addView(logoView(40f).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { gravity = Gravity.CENTER_HORIZONTAL }
-        })
-        val centerLabel = label("", 21f, textMain, bold = true, maxLines = 1).apply {
-            gravity = Gravity.CENTER
-            setPadding(0, dp(8), 0, 0)
-        }
-        roundCenterLabel = centerLabel
-        center.addView(centerLabel)
-        center.addView(label(
-            "D-pad: navighează · OK: deschide · Back: închide",
-            12f, textDim, maxLines = 2
-        ).apply {
-            gravity = Gravity.CENTER
-            setPadding(dp(10), dp(4), dp(10), 0)
-        })
-        root.addView(center)
+        root.addView(disc)
 
-        // Butoanele rotunde pe cerc, în jurul logo-ului.
-        val positions = RemoteLogic.circlePositions(entries.size)
+        // Iconițele: centru + cele patru puncte cardinale.
+        val positions = RemoteLogic.playerDiscPositions()
         val buttons = ArrayList<View>(entries.size)
         for ((index, entry) in entries.withIndex()) {
-            val button = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
+            val size = if (index == 0) centerButtonSize else edgeButtonSize
+            val button = FrameLayout(this).apply {
                 contentDescription = entry.label
                 isFocusable = false
                 isFocusableInTouchMode = false
                 isClickable = true
-                setPadding(dp(10), dp(10), dp(10), dp(10))
                 layoutParams = FrameLayout.LayoutParams(
-                    buttonSize, buttonSize, Gravity.TOP or Gravity.START
+                    size, size, Gravity.TOP or Gravity.START
                 ).apply {
                     leftMargin = (centerX + positions[index].x * radius -
-                        buttonSize / 2f).toInt()
+                        size / 2f).toInt()
                     topMargin = (centerY + positions[index].y * radius -
-                        buttonSize / 2f).toInt()
+                        size / 2f).toInt()
                 }
                 setOnClickListener {
                     roundSelection = index
@@ -2530,18 +2734,51 @@ class MainActivity : AppCompatActivity() {
             button.addView(ImageView(this).apply {
                 setImageResource(entry.iconRes)
                 scaleType = ImageView.ScaleType.FIT_CENTER
-                layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply {
-                    gravity = Gravity.CENTER_HORIZONTAL
-                }
-            })
-            button.addView(label(entry.label, 16f, silver, bold = true, maxLines = 2).apply {
-                gravity = Gravity.CENTER
-                setPadding(0, dp(6), 0, 0)
+                val iconSize = (size * 0.58f).toInt()
+                layoutParams = FrameLayout.LayoutParams(
+                    iconSize, iconSize, Gravity.CENTER
+                )
             })
             buttons += button
             root.addView(button)
         }
         roundButtons = buttons
+
+        // Eticheta selecției, mică, sub disc (română, clară).
+        val pill = label("", 16f, textMain, bold = true, maxLines = 1).apply {
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                setColor(Color.argb(205, 4, 10, 20))
+                setStroke(dp(1), separatorColor)
+                cornerRadius = dp(18).toFloat()
+            }
+            setPadding(dp(20), dp(7), dp(20), dp(7))
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            ).apply {
+                topMargin = (centerY + discSize / 2f + dp(14)).toInt()
+            }
+        }
+        roundLabelPill = pill
+        root.addView(pill)
+
+        val hint = label(
+            "D-pad: navighează · OK: alege · Back: închide",
+            13f, silver, maxLines = 1
+        ).apply {
+            gravity = Gravity.CENTER
+            setBackgroundColor(Color.argb(170, 4, 10, 20))
+            setPadding(dp(16), dp(5), dp(16), dp(5))
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            ).apply { bottomMargin = dp(18) }
+        }
+        root.addView(hint)
+
         roundMenuView = root
         overlay = Overlay.ROUND_MENU
         frame.addView(root)
@@ -2549,18 +2786,19 @@ class MainActivity : AppCompatActivity() {
         tvFrame?.requestFocus()
     }
 
-    /** Scoate vederea meniului rotund (fără să schimbe overlay-ul). */
+    /** Scoate vederea discului circular (fără să schimbe overlay-ul). */
     private fun removeRoundMenuView() {
         roundMenuView?.let { tvFrame?.removeView(it) }
         roundMenuView = null
         roundButtons = emptyList()
         roundCenterLabel = null
+        roundLabelPill = null
     }
 
     /**
-     * Focusul pe cerc: butonul selectat e mărit, cu contur argintiu
-     * gros și fundal albastru mai luminos; numele lui apare în centru,
-     * sub logo.
+     * Focusul pe disc: iconița selectată are inel deschis gros și
+     * fundal albastru luminos (centrul, ca în poză); eticheta ei
+     * apare în pastila de sub disc.
      */
     private fun refreshRoundMenuSelection(animate: Boolean) {
         val entries = roundEntries()
@@ -2569,37 +2807,37 @@ class MainActivity : AppCompatActivity() {
             button.background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(
-                    if (selected) Color.argb(245, 16, 64, 120)
-                    else Color.argb(218, 10, 22, 38)
+                    if (selected) Color.argb(235, 16, 64, 120)
+                    else Color.TRANSPARENT
                 )
                 setStroke(
-                    if (selected) dp(4) else dp(2),
-                    if (selected) silver else separatorColor
+                    if (selected) dp(3) else 0,
+                    if (selected) Color.parseColor("#EAF4FF") else Color.TRANSPARENT
                 )
             }
-            button.elevation = if (selected) dp(10).toFloat() else 0f
-            val scale = if (selected) 1.14f else 1f
+            button.elevation = if (selected) dp(8).toFloat() else 0f
+            val scale = if (selected) 1.10f else 1f
             if (animate) {
                 button.animate().scaleX(scale).scaleY(scale)
-                    .setDuration(120L).start()
+                    .setDuration(110L).start()
             } else {
                 button.scaleX = scale
                 button.scaleY = scale
             }
-            val box = button as? LinearLayout ?: continue
-            (box.getChildAt(0) as? ImageView)
-                ?.setColorFilter(if (selected) textMain else silver)
-            (box.getChildAt(1) as? TextView)?.apply {
-                setTextColor(if (selected) textMain else silver)
+            val box = button as? FrameLayout ?: continue
+            (box.getChildAt(0) as? ImageView)?.apply {
+                setImageResource(entries[index].iconRes)
+                setColorFilter(if (selected) textMain else silver)
             }
+            button.contentDescription = entries[index].label
         }
-        roundCenterLabel?.text = entries.getOrNull(roundSelection)?.label.orEmpty()
+        roundLabelPill?.text = entries.getOrNull(roundSelection)?.label.orEmpty()
     }
 
-    /** D-pad pe cerc: selecția sare la cel mai apropiat buton în direcție. */
+    /** D-pad pe disc: selecția sare la iconița cea mai apropiată în direcție. */
     private fun moveRoundSelection(direction: RemoteLogic.CircleDirection) {
         val next = RemoteLogic.nextOnCircle(
-            roundSelection, direction, roundButtons.size
+            roundSelection, direction, RemoteLogic.playerDiscPositions()
         )
         if (next != roundSelection) {
             roundSelection = next
@@ -2607,10 +2845,19 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** OK pe un buton din cerc: închide meniul și deschide intrarea. */
+    /**
+     * OK pe o iconiță din disc: Format și Play-Pauză rămân pe disc
+     * (efect imediat, eticheta se actualizează); celelalte închid
+     * discul și deschid funcția lor, redarea continuă.
+     */
     private fun activateRoundEntry(index: Int) {
         val entry = roundEntries().getOrNull(index) ?: return
         roundSelection = index
+        if (entry.keepOpen) {
+            entry.action()
+            refreshRoundMenuSelection(animate = false)
+            return
+        }
         removeRoundMenuView()
         overlay = Overlay.NONE
         entry.action()
@@ -2638,12 +2885,9 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             else -> {
-                val channel = currentChannel()
-                if (channel != null && playingIndex >= 0) {
-                    showChannelActions(channel, playingIndex, fromSearch = false)
-                } else {
-                    showPlayerMenu()
-                }
+                // În redare, apăsarea lungă pe OK = discul circular
+                // de setări (cererea lui Manu), nu acțiunile canalului.
+                showPlayerMenu()
             }
         }
     }
@@ -2672,7 +2916,7 @@ class MainActivity : AppCompatActivity() {
         fromSearch: Boolean
     ) {
         val actions = mutableListOf<Pair<String, () -> Unit>>()
-        actions += "◎ Meniu principal (rotund)" to { showPlayerMenu() }
+        actions += "◎ Setări circulare (disc)" to { showPlayerMenu() }
         actions += (if (channel.favoriteKey in favorites) {
             "★ Scoate de la favorite"
         } else {
@@ -2841,6 +3085,8 @@ class MainActivity : AppCompatActivity() {
                         cancelPlaybackTimeout()
                         playbackRetryCount = 0
                         setSpinnerVisible(false)
+                        scheduleAdaptiveRamp()
+                        scheduleNeighborPrefetch()
                     }
                     Player.STATE_ENDED -> {
                         cancelPlaybackTimeout()
@@ -2868,9 +3114,23 @@ class MainActivity : AppCompatActivity() {
                         "AMPIPTV",
                         "Prima imagine după $elapsedMs ms " +
                             "(buffer pornire " +
-                            "${ClassicLogic.bufferPreset(store.bufferPresetIndex()).playbackBufferMs} ms)"
+                            "${ClassicLogic.bufferPreset(store.bufferPresetIndex()).playbackBufferMs} ms, " +
+                            "preîncărcat=$currentLoadPrefetched, " +
+                            "adaptiv=$currentLoadAdaptive)"
                     )
                 }
+                scheduleAdaptiveRamp()
+                scheduleNeighborPrefetch()
+            }
+
+            override fun onTracksChanged(tracks: Tracks) {
+                // Rată de reîmprospătare Auto: afișajul urmează
+                // cadrajul canalului (25/50 Hz etc.), dacă e pornită.
+                if (!store.displayRefreshAuto()) return
+                val frameRate = tracks.groups
+                    .firstOrNull { it.type == C.TRACK_TYPE_VIDEO }
+                    ?.getTrackFormat(0)?.frameRate ?: return
+                if (frameRate > 0f) applyDisplayRefreshRate(frameRate)
             }
         })
         player = exo
@@ -2885,6 +3145,8 @@ class MainActivity : AppCompatActivity() {
         playingIndex = ClassicLogic.wrapIndex(index, 0, ctx.items.size)
         listSelection = playingIndex
         playbackRetryCount = 0
+        prefetchGeneration++
+        cancelAdaptiveRamp()
         virtualQuickEndCount = 0
         virtualPlaybackEndMs = null
         cancelVirtualOutroCheck()
@@ -2910,7 +3172,7 @@ class MainActivity : AppCompatActivity() {
         val exo = player ?: return
         exo.playWhenReady = !exo.playWhenReady
         toast(if (exo.playWhenReady) "Redare" else "Pauză")
-        showInfoBar()
+        if (overlay == Overlay.NONE) showInfoBar()
     }
 
     private fun seekBy(deltaMs: Long) {
@@ -3210,12 +3472,12 @@ class MainActivity : AppCompatActivity() {
         val exo = ensurePlayer()
         val headers = mutableMapOf<String, String>()
         channel.referer?.let { headers["Referer"] = it }
-        // Timeout-uri HTTP rezonabile (1.2.7): conectare rapidă, citire
-        // cu răbdare pentru segmente; un server blocat nu mai ține
-        // spinnerul la nesfârșit (înainte: implicitele Media3 8s/8s).
+        // Timeout-uri HTTP pentru pornire rapidă (1.2.9): conectare
+        // 4s, citire 10s; un server blocat nu ține spinnerul la
+        // nesfârșit (înainte: implicitele Media3 8s/8s).
         val dataSource = DefaultHttpDataSource.Factory()
-            .setConnectTimeoutMs(6_000)
-            .setReadTimeoutMs(12_000)
+            .setConnectTimeoutMs(4_000)
+            .setReadTimeoutMs(10_000)
             .setAllowCrossProtocolRedirects(true)
             .setDefaultRequestProperties(headers)
         channel.userAgent?.let { dataSource.setUserAgent(it) }
@@ -3236,14 +3498,35 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             .build()
+        // Pornire adaptivă fast-zap: live obișnuit pornește cel mult
+        // HD, apoi plafonul se ridică (scheduleAdaptiveRamp) și
+        // playerul urcă la Full HD dacă sursa îl oferă. Filmele și
+        // canalele virtuale nu sunt plafonate.
+        val adaptive = ClassicLogic.adaptiveStart(
+            channel.section == Section.LIVE, channel.isVirtualChannel
+        )
+        currentLoadAdaptive = adaptive != null
+        currentLoadPrefetched = prefetchedAtMs[channel.url]?.let {
+            System.currentTimeMillis() - it < 120_000L
+        } == true
+        cancelAdaptiveRamp()
+        val trackBuilder = exo.trackSelectionParameters.buildUpon()
+        if (adaptive != null) {
+            trackBuilder
+                .setMaxVideoSize(adaptive.maxWidth, adaptive.maxHeight)
+                .setMaxVideoBitrate(adaptive.maxBitrate)
+        } else {
+            trackBuilder
+                .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
+                .setMaxVideoBitrate(Int.MAX_VALUE)
+        }
         if (channel.subtitleUrl != null) {
-            exo.trackSelectionParameters = exo.trackSelectionParameters
-                .buildUpon()
+            trackBuilder
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, subtitlesDisabled)
                 .clearOverridesOfType(C.TRACK_TYPE_TEXT)
                 .setPreferredTextLanguage("ro")
-                .build()
         }
+        exo.trackSelectionParameters = trackBuilder.build()
         mediaPrepareStartedAtMs = System.currentTimeMillis()
         firstFrameLoggedForLoad = false
         exo.setMediaSource(
@@ -3352,7 +3635,180 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    // ---------- fast-zap: adaptiv + preîncărcare vecini ----------
+
+    private fun cancelAdaptiveRamp() {
+        adaptiveRampRunnable?.let { main.removeCallbacks(it) }
+        adaptiveRampRunnable = null
+    }
+
+    /**
+     * După prima imagine, ridică plafonul adaptiv: playerul poate
+     * urca la Full HD. Nu repornește redarea, doar selecția de pistă.
+     */
+    private fun scheduleAdaptiveRamp() {
+        if (!currentLoadAdaptive || adaptiveRampRunnable != null) return
+        val channel = currentChannel() ?: return
+        val runnable = Runnable {
+            adaptiveRampRunnable = null
+            if (currentChannel() != channel) return@Runnable
+            val exo = player ?: return@Runnable
+            exo.trackSelectionParameters = exo.trackSelectionParameters
+                .buildUpon()
+                .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
+                .setMaxVideoBitrate(Int.MAX_VALUE)
+                .build()
+            Log.i("AMPIPTV", "Plafon adaptiv ridicat (Full HD permis)")
+        }
+        adaptiveRampRunnable = runnable
+        main.postDelayed(
+            runnable,
+            ClassicLogic.adaptiveStart(true, false)?.rampDelayMs ?: 2_500L
+        )
+    }
+
+    private fun applyDisplayRefreshRate(frameRate: Float) {
+        try {
+            val attrs = window.attributes
+            if (kotlin.math.abs(attrs.preferredRefreshRate - frameRate) > 0.5f) {
+                attrs.preferredRefreshRate = frameRate
+                window.attributes = attrs
+            }
+        } catch (_: Exception) {
+            // Afișajul nu acceptă schimbarea: rămâne rata sistemului.
+        }
+    }
+
+    /**
+     * Preîncarcă vecinii (următor/anterior) după ce canalul curent
+     * rulează: doar manifest HLS + primul/ultimul segment, cu limită
+     * de mărime, secvențial, fără player secundar — deci fără audio
+     * dublu, fără decodor în plus și fără scurgeri. Încălzește
+     * DNS/TLS/CDN ca schimbarea să pornească mai repede.
+     */
+    private fun scheduleNeighborPrefetch() {
+        val ctx = context ?: return
+        val current = currentChannel() ?: return
+        if (!ClassicLogic.shouldPrefetch(
+                current.section == Section.LIVE,
+                current.isVirtualChannel, current.url
+            )
+        ) {
+            return
+        }
+        val neighbors = ClassicLogic.neighborIndices(playingIndex, ctx.items.size)
+            .mapNotNull { ctx.items.getOrNull(it) }
+            .filter {
+                ClassicLogic.shouldPrefetch(
+                    it.section == Section.LIVE, it.isVirtualChannel, it.url
+                )
+            }
+        if (neighbors.isEmpty()) return
+        val generation = prefetchGeneration
+        main.postDelayed({
+            if (generation != prefetchGeneration) return@postDelayed
+            if (player?.playbackState != Player.STATE_READY) return@postDelayed
+            prefetchIo.execute {
+                for (neighbor in neighbors) {
+                    if (generation != prefetchGeneration) break
+                    val recent = prefetchedAtMs[neighbor.url]?.let {
+                        System.currentTimeMillis() - it < 60_000L
+                    } == true
+                    if (recent) continue
+                    if (prefetchHlsNeighbor(neighbor)) {
+                        prefetchedAtMs[neighbor.url] =
+                            System.currentTimeMillis()
+                        Log.i(
+                            "AMPIPTV",
+                            "Vecin preîncărcat: ${displayName(neighbor)}"
+                        )
+                    }
+                }
+            }
+        }, 1_200L)
+    }
+
+    /** Încălzește manifestul + un segment; true dacă a răspuns. */
+    private fun prefetchHlsNeighbor(channel: Channel): Boolean {
+        return try {
+            val manifest = httpGetText(channel, channel.url, 256 * 1024)
+                ?: return false
+            var uri = ClassicLogic.prefetchUriFromManifest(manifest, channel.url)
+                ?: return true
+            // Master playlist: încălzim și varianta aleasă, apoi segmentul.
+            if (uri.substringBefore('?').endsWith(".m3u8", true)) {
+                val variant = httpGetText(channel, uri, 256 * 1024)
+                if (variant != null) {
+                    uri = ClassicLogic.prefetchUriFromManifest(variant, uri)
+                        ?: return true
+                }
+            }
+            httpGetRange(channel, uri, 256 * 1024)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun openPrefetchConnection(
+        channel: Channel,
+        url: String
+    ): java.net.HttpURLConnection =
+        (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+            connectTimeout = 2_500
+            readTimeout = 2_500
+            instanceFollowRedirects = true
+            channel.userAgent?.let { setRequestProperty("User-Agent", it) }
+            channel.referer?.let { setRequestProperty("Referer", it) }
+        }
+
+    private fun httpGetText(
+        channel: Channel,
+        url: String,
+        maxBytes: Int
+    ): String? {
+        val connection = openPrefetchConnection(channel, url)
+        try {
+            if (connection.responseCode !in 200..299) return null
+            val buffer = ByteArray(maxBytes)
+            var total = 0
+            connection.inputStream.use { input ->
+                while (total < maxBytes) {
+                    val read = input.read(buffer, total, maxBytes - total)
+                    if (read < 0) break
+                    total += read
+                }
+            }
+            return String(buffer, 0, total, Charsets.UTF_8)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun httpGetRange(channel: Channel, url: String, maxBytes: Int) {
+        val connection = openPrefetchConnection(channel, url)
+        try {
+            connection.setRequestProperty("Range", "bytes=0-${maxBytes - 1}")
+            if (connection.responseCode !in 200..299) return
+            val buffer = ByteArray(16 * 1024)
+            var total = 0
+            connection.inputStream.use { input ->
+                while (total < maxBytes) {
+                    val read = input.read(
+                        buffer, 0, minOf(buffer.size, maxBytes - total)
+                    )
+                    if (read < 0) break
+                    total += read
+                }
+            }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     private fun releasePlayer() {
+        prefetchGeneration++
+        cancelAdaptiveRamp()
         main.removeCallbacks(hideInfoRunnable)
         playerView?.player = null
         player?.release()
@@ -3724,7 +4180,8 @@ class MainActivity : AppCompatActivity() {
         }
         val key = event.keyCode
 
-        // OK: apăsare scurtă = confirmă/lista; lungă = meniul canalului.
+        // OK: scurt = lista/confirmă; lung în redare = disc circular,
+        // lung în listă = acțiunile canalului.
         if (isOkKey(key) &&
             RemoteLogic.longPressOkOpensMenu(remoteContext())
         ) {
@@ -4020,7 +4477,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             Overlay.ROUND_MENU -> {
-                // Navigare geometrică pe cerc; OK deschide, Back (global,
+                // Navigare geometrică pe disc; OK alege, Back (global,
                 // mai sus) închide fără să oprească redarea. Apăsarea
                 // lungă pe OK nu se aplică aici (RemoteLogic).
                 when (key) {
@@ -4313,7 +4770,9 @@ class MainActivity : AppCompatActivity() {
                     channelHolder.programme.text = epgNow(channel)?.title
                         ?: display.durationLabel
                         ?: if (channel.section == Section.LIVE) "" else channel.group
-                    channelHolder.programme.setTextColor(accent)
+                    channelHolder.programme.setTextColor(
+                        ClassicLogic.epgTextColor(store.epgTextColorIndex()).argb
+                    )
                     channelHolder.shell.setOnClickListener {
                         onPick(row.channelIndex)
                     }
@@ -4447,9 +4906,9 @@ class MainActivity : AppCompatActivity() {
             })
             inner.addView(label("", 16f, silver, maxLines = 1).apply {
                 gravity = Gravity.END
+                ellipsize = TextUtils.TruncateAt.END
                 layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
+                    dp(300), ViewGroup.LayoutParams.WRAP_CONTENT
                 )
             })
             inner.addView(label("▶", 16f, accent, bold = true).apply {
@@ -4474,7 +4933,12 @@ class MainActivity : AppCompatActivity() {
                 if (selected) Typeface.BOLD else Typeface.NORMAL
             )
             holder.value.text = row.value()
-            holder.value.setTextColor(if (selected) accent else silver)
+            // Valoare deschisă în dreapta, ca în referință
+            // (albastru-argintiu AMPIPTV, nu galben).
+            holder.value.setTextColor(
+                if (selected) Color.parseColor("#EAF4FF")
+                else Color.parseColor("#BFE3FF")
+            )
             val arrowsVisible = row.onLeftRight != null
             holder.left.visibility = if (arrowsVisible) View.VISIBLE else View.INVISIBLE
             holder.right.visibility = if (arrowsVisible) View.VISIBLE else View.INVISIBLE

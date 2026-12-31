@@ -1,5 +1,6 @@
 package com.ampiptv.app
 
+import java.net.URI
 import java.text.Normalizer
 
 /**
@@ -255,15 +256,15 @@ object ClassicLogic {
         val rebufferMs: Int
     )
 
-    // Buffer de pornire/reluare mic (1.2.7): imaginea apare repede,
-    // min/max rămân ca înainte pentru stabilitate după pornire.
-    // Implicitul e „Mediu”: pornire la 800ms buffer, reluare la 1500ms
-    // (înainte 1500/3000ms).
+    // Buffer de pornire/reluare mic (1.2.9, fast-zap): imaginea apare
+    // repede, min/max rămân generoase pentru stabilitate după pornire.
+    // Implicitul e „Mediu”: pornire la 500ms buffer, reluare la 1000ms.
+    // Eticheta arată milisecundele, ca în referința clasică a lui Manu.
     val BUFFER_PRESETS = listOf(
-        BufferPreset("Mic (5s)", 5_000, 15_000, 500, 1_000),
-        BufferPreset("Mediu (15s)", 15_000, 30_000, 800, 1_500),
-        BufferPreset("Mare (30s)", 30_000, 60_000, 1_500, 3_000),
-        BufferPreset("Foarte mare (60s)", 60_000, 120_000, 2_500, 5_000)
+        BufferPreset("Rapid · 350 ms", 5_000, 15_000, 350, 700),
+        BufferPreset("Mediu · 500 ms", 15_000, 30_000, 500, 1_000),
+        BufferPreset("Mare · 1000 ms", 30_000, 60_000, 1_000, 2_000),
+        BufferPreset("Foarte mare · 2000 ms", 60_000, 120_000, 2_000, 4_000)
     )
 
     fun bufferPreset(index: Int): BufferPreset =
@@ -342,6 +343,12 @@ object ClassicLogic {
     )
     private val bareUrlPattern = Regex("""(?i)https?://\S+""")
     private val tokenPattern = Regex("""(?i)\S*token=\S+""")
+    // Sufix tehnic lipit de titlu fără „ - ” (ex. „Coco (2017)
+    // r2-video?token=…” afișat de playerele clasice): tot ce urmează
+    // după primul fragment de tip rută/token/query dispare din afișare.
+    private val technicalSuffixPattern = Regex(
+        """(?i)(?:\s+[-–·|]\s*|\s+)(?:\S*(?:r2-(?:video|poster|subtitle)|token=|://)\S*|\S+\?\S*=\S*).*$"""
+    )
     private val queryPattern = Regex("""\?\S+""")
     private val fileExtPattern =
         Regex("""(?i)\.(mp4|mkv|m3u8|avi|mov|wmv|ts)$""")
@@ -360,6 +367,7 @@ object ClassicLogic {
         var title = raw
             .replace(durationPattern, " ")
             .replace(urlSuffixPattern, "")
+            .replace(technicalSuffixPattern, "")
             .replace(bareUrlPattern, " ")
             .replace(tokenPattern, " ")
             .replace(queryPattern, "")
@@ -442,6 +450,164 @@ object ClassicLogic {
     /** Sortare A-Z după nume normalizat (fără diacritice la început). */
     fun sortAz(channels: List<Channel>): List<Channel> =
         channels.sortedBy { normalizeForSearch(it.name) }
+
+    // ---------- fast-zap: pornire adaptivă + preîncărcare vecini ----------
+
+    /** Plafon inițial de calitate pentru pornire rapidă live. */
+    data class AdaptiveStart(
+        val maxWidth: Int,
+        val maxHeight: Int,
+        val maxBitrate: Int,
+        val rampDelayMs: Long
+    )
+
+    /**
+     * La canalele live obișnuite pornim pe variantă cel mult HD
+     * (1280×720, 3 Mbps) ca prima imagine să apară repede, apoi după
+     * [AdaptiveStart.rampDelayMs] plafonul se ridică și playerul urcă
+     * singur la Full HD dacă sursa îl oferă. Filmele/VOD și canalele
+     * virtuale nu sunt plafonate (seek/auto-advance neatins).
+     */
+    fun adaptiveStart(isLive: Boolean, isVirtualChannel: Boolean): AdaptiveStart? =
+        if (isLive && !isVirtualChannel) {
+            AdaptiveStart(1280, 720, 3_000_000, 2_500L)
+        } else {
+            null
+        }
+
+    /** Vecinii de preîncărcat: următorul întâi, apoi anteriorul. */
+    fun neighborIndices(current: Int, size: Int): List<Int> {
+        if (size <= 1 || current !in 0 until size) return emptyList()
+        return listOf(wrapIndex(current, 1, size), wrapIndex(current, -1, size))
+            .filter { it != current }
+            .distinct()
+    }
+
+    /**
+     * Preîncărcăm doar vecini live HLS obișnuiți: fără canale virtuale
+     * (programul lor e pe server), fără filme și fără fluxuri continue
+     * fără manifest (ar descărca la nesfârșit).
+     */
+    fun shouldPrefetch(
+        isLive: Boolean,
+        isVirtualChannel: Boolean,
+        url: String
+    ): Boolean {
+        if (!isLive || isVirtualChannel) return false
+        val value = url.trim().lowercase()
+        if (!value.startsWith("http://") && !value.startsWith("https://")) {
+            return false
+        }
+        val path = value.substringBefore('?').substringBefore('#')
+        return path.endsWith(".m3u8") || path.contains("/playlist") ||
+            value.contains("output=m3u8") || value.contains("type=m3u8")
+    }
+
+    /**
+     * Din manifestul HLS alege URI-ul de încălzit: la master playlist
+     * varianta cu bitrate cel mai apropiat sub 3 Mbps (cea pe care o
+     * alege pornirea adaptivă), altfel ultimul segment din media
+     * playlist (live edge). Rezolvă relativ la [baseUrl].
+     */
+    fun prefetchUriFromManifest(manifest: String, baseUrl: String): String? {
+        val lines = manifest.lineSequence().map { it.trim() }
+            .filter { it.isNotEmpty() }.toList()
+        var bestVariant: String? = null
+        var bestBandwidth = -1L
+        var lowestVariant: String? = null
+        var lowestBandwidth = Long.MAX_VALUE
+        var lastSegment: String? = null
+        var pendingBandwidth: Long? = null
+        for (line in lines) {
+            when {
+                line.startsWith("#EXT-X-STREAM-INF", ignoreCase = true) -> {
+                    pendingBandwidth = Regex("(?i)BANDWIDTH=(\d+)")
+                        .find(line)?.groupValues?.get(1)?.toLongOrNull()
+                }
+                line.startsWith("#") -> Unit
+                else -> {
+                    val bandwidth = pendingBandwidth
+                    if (bandwidth != null) {
+                        if (bandwidth < lowestBandwidth) {
+                            lowestBandwidth = bandwidth
+                            lowestVariant = line
+                        }
+                        if (bandwidth in 1..3_000_000 && bandwidth > bestBandwidth) {
+                            bestBandwidth = bandwidth
+                            bestVariant = line
+                        }
+                        pendingBandwidth = null
+                    } else {
+                        lastSegment = line
+                    }
+                }
+            }
+        }
+        val chosen = bestVariant ?: lowestVariant ?: lastSegment ?: return null
+        return try {
+            URI(baseUrl).resolve(chosen).toString()
+        } catch (_: Exception) {
+            chosen.takeIf {
+                it.startsWith("http://", true) || it.startsWith("https://", true)
+            }
+        }
+    }
+
+    // ---------- setări clasice suplimentare (reale) ----------
+
+    /** Formate de imagine din discul circular (sus). */
+    val ASPECT_MODES = listOf("Normal", "Umple ecranul", "Zoom")
+
+    fun aspectMode(index: Int): String =
+        ASPECT_MODES[index.coerceIn(0, ASPECT_MODES.lastIndex)]
+
+    /** Culori pentru textul EPG (albastru-argintiu AMPIPTV). */
+    data class EpgTextColor(val label: String, val argb: Int)
+
+    val EPG_TEXT_COLORS = listOf(
+        EpgTextColor("Albastru deschis", 0xFF8FC7FF.toInt()),
+        EpgTextColor("Argintiu", 0xFFC9D6E8.toInt()),
+        EpgTextColor("Alb", 0xFFF4F8FF.toInt()),
+        EpgTextColor("Albastru gheață", 0xFFBFE3FF.toInt())
+    )
+
+    fun epgTextColor(index: Int): EpgTextColor =
+        EPG_TEXT_COLORS[index.coerceIn(0, EPG_TEXT_COLORS.lastIndex)]
+
+    /**
+     * Grupul următor/anterior pentru ◀ ▶ în listă (modul „Schimbă
+     * grupul”): grupurile reale + Favorite la final, circular.
+     * Întoarce indexul în [groupNames] sau groupNames.size = Favorite.
+     */
+    fun nextGroupIndex(
+        currentTitle: String?,
+        groupNames: List<String>,
+        favoritesTitle: String,
+        delta: Int
+    ): Int {
+        val total = groupNames.size + 1
+        val current = when (currentTitle) {
+            favoritesTitle -> groupNames.size
+            else -> groupNames.indexOfFirst { it == currentTitle }
+        }
+        return if (current < 0) {
+            if (delta > 0) 0 else total - 1
+        } else {
+            wrapIndex(current, delta, total)
+        }
+    }
+
+    /**
+     * Reîncărcarea automată a listei e scadentă? (la pornire se face
+     * mereu dacă e pe Auto; periodic doar după interval.)
+     */
+    fun autoReloadDue(
+        enabled: Boolean,
+        lastReloadMs: Long,
+        nowMs: Long,
+        intervalMs: Long
+    ): Boolean = enabled &&
+        (lastReloadMs <= 0L || nowMs - lastReloadMs >= intervalMs)
 
     /** Indexul ultimului canal memorat în listă, sau -1 dacă nu mai există. */
     fun indexOfKey(channels: List<Channel>, key: String?): Int {

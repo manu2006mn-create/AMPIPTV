@@ -137,11 +137,12 @@ class ClassicLogicTest {
         assertTrue(ClassicLogic.BUFFER_PRESETS.all {
             it.minBufferMs <= it.maxBufferMs && it.playbackBufferMs > 0
         })
-        // Pornire rapidă (1.2.7): implicitul „Mediu” pornește la
-        // 800ms buffer și reia la 1500ms (înainte 1500/3000ms).
+        // Pornire rapidă (1.2.9): implicitul „Mediu” pornește la
+        // 500ms buffer și reia la 1000ms.
         val mediu = ClassicLogic.bufferPreset(1)
-        assertEquals(800, mediu.playbackBufferMs)
-        assertEquals(1_500, mediu.rebufferMs)
+        assertEquals(500, mediu.playbackBufferMs)
+        assertEquals(1_000, mediu.rebufferMs)
+        assertTrue(mediu.label.contains("500 ms"))
         assertTrue(ClassicLogic.BUFFER_PRESETS.all {
             it.minBufferMs >= it.playbackBufferMs + it.rebufferMs
         })
@@ -191,6 +192,14 @@ class ClassicLogicTest {
             "Pro TV HD",
             ClassicLogic.cleanDisplayTitle("Pro TV HD").title
         )
+        // Sufix tehnic lipit fără „ - ” (poza lui Manu, listă clasică):
+        // titlul rămâne curat, fără rută/query/token.
+        val coco = ClassicLogic.cleanDisplayTitle(
+            "Coco (2017) r2-video?token=<redacted>"
+        )
+        assertEquals("Coco (2017)", coco.title)
+        assertFalse(coco.title.contains("r2-video"))
+        assertFalse(coco.title.contains("token"))
     }
 
     @Test
@@ -296,5 +305,116 @@ class ClassicLogicTest {
         assertTrue(ClassicLogic.shouldAdvanceVirtual(1499, 1500))
         assertFalse(ClassicLogic.shouldAdvanceVirtual(1400, 1500))
         assertFalse(ClassicLogic.shouldAdvanceVirtual(2000, null))
+    }
+
+    @Test
+    fun `stanga dreapta schimba grupul circular cu favorite la final`() {
+        val groups = listOf("General", "Sport", "Desene Animate")
+        assertEquals(
+            1, ClassicLogic.nextGroupIndex("General", groups, "Favorite", 1)
+        )
+        assertEquals(
+            3, ClassicLogic.nextGroupIndex("Desene Animate", groups, "Favorite", 1)
+        )
+        assertEquals(
+            0, ClassicLogic.nextGroupIndex("Favorite", groups, "Favorite", 1)
+        )
+        assertEquals(
+            3, ClassicLogic.nextGroupIndex("General", groups, "Favorite", -1)
+        )
+        assertEquals(
+            2, ClassicLogic.nextGroupIndex("Favorite", groups, "Favorite", -1)
+        )
+    }
+
+    @Test
+    fun `reincarcarea automata e scadenta doar pe auto dupa interval`() {
+        val interval = 15L * 60 * 1000
+        assertTrue(ClassicLogic.autoReloadDue(true, 0L, 1_000L, interval))
+        assertFalse(
+            ClassicLogic.autoReloadDue(true, 1_000L, 1_000L + interval - 1, interval)
+        )
+        assertTrue(
+            ClassicLogic.autoReloadDue(true, 1_000L, 1_000L + interval, interval)
+        )
+        assertFalse(ClassicLogic.autoReloadDue(false, 0L, 9_999_999L, interval))
+    }
+
+    @Test
+    fun `auto reload pastreaza canalul redat dupa cheie fara restart`() {
+        // applyRefreshedChannels nu atinge playerul; indexul redat se
+        // regăsește după cheie în lista nouă (ordinea poate diferi).
+        val before = listOf(ch("A", "G"), ch("B", "G"), ch("C", "G"))
+        val after = listOf(ch("C", "G"), ch("A", "G"), ch("B", "G"))
+        val playingKey = before[1].favoriteKey
+        assertEquals(2, ClassicLogic.indexOfKey(after, playingKey))
+        // Canal dispărut: -1, redarea curentă nu e oprită forțat.
+        assertEquals(-1, ClassicLogic.indexOfKey(after, "cheie-lipsa"))
+    }
+
+    @Test
+    fun `fast zap adaptiv doar live obisnuit nu virtual nu film`() {
+        val live = ClassicLogic.adaptiveStart(isLive = true, isVirtualChannel = false)
+        assertEquals(1280, live?.maxWidth)
+        assertEquals(720, live?.maxHeight)
+        assertEquals(3_000_000, live?.maxBitrate)
+        assertTrue((live?.rampDelayMs ?: 0L) > 0L)
+        assertNull(ClassicLogic.adaptiveStart(isLive = true, isVirtualChannel = true))
+        assertNull(ClassicLogic.adaptiveStart(isLive = false, isVirtualChannel = false))
+    }
+
+    @Test
+    fun `preincarcare vecini urmator anterior circular`() {
+        assertEquals(listOf(3, 1), ClassicLogic.neighborIndices(2, 5))
+        assertEquals(listOf(1, 4), ClassicLogic.neighborIndices(0, 5))
+        assertEquals(listOf(0, 3), ClassicLogic.neighborIndices(4, 5))
+        assertEquals(listOf(1), ClassicLogic.neighborIndices(0, 2))
+        assertTrue(ClassicLogic.neighborIndices(0, 1).isEmpty())
+        assertTrue(ClassicLogic.shouldPrefetch(true, false, "https://exemplu.ro/live.m3u8"))
+        assertFalse(ClassicLogic.shouldPrefetch(true, true, "https://exemplu.ro/canal/x.m3u8"))
+        assertFalse(ClassicLogic.shouldPrefetch(false, false, "https://exemplu.ro/film.mp4"))
+        assertFalse(ClassicLogic.shouldPrefetch(true, false, "https://exemplu.ro/flux.ts"))
+    }
+
+    @Test
+    fun `preincarcare alege varianta hd si ultimul segment`() {
+        val master = """
+            #EXTM3U
+            #EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360
+            low.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720
+            hd.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=8000000,RESOLUTION=1920x1080
+            fhd.m3u8
+        """.trimIndent()
+        assertEquals(
+            "https://exemplu.ro/hls/hd.m3u8",
+            ClassicLogic.prefetchUriFromManifest(
+                master, "https://exemplu.ro/hls/master.m3u8"
+            )
+        )
+        val media = """
+            #EXTM3U
+            #EXTINF:6,
+            seg1.ts
+            #EXTINF:6,
+            seg2.ts
+        """.trimIndent()
+        assertEquals(
+            "https://exemplu.ro/hls/seg2.ts",
+            ClassicLogic.prefetchUriFromManifest(
+                media, "https://exemplu.ro/hls/hd.m3u8"
+            )
+        )
+        assertNull(ClassicLogic.prefetchUriFromManifest("#EXTM3U", "https://exemplu.ro/x.m3u8"))
+    }
+
+    @Test
+    fun `format imagine si culoare epg au optiuni reale`() {
+        assertEquals("Normal", ClassicLogic.aspectMode(0))
+        assertEquals("Umple ecranul", ClassicLogic.aspectMode(1))
+        assertEquals("Zoom", ClassicLogic.aspectMode(99))
+        assertEquals("Albastru deschis", ClassicLogic.epgTextColor(0).label)
+        assertTrue(ClassicLogic.EPG_TEXT_COLORS.all { it.argb != 0 })
     }
 }

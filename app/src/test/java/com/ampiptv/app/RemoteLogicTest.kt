@@ -82,7 +82,7 @@ class RemoteLogicTest {
     }
 
     @Test
-    fun `apasare lunga OK deschide meniul canalului unde are sens`() {
+    fun `apasare lunga OK deschide discul in redare si actiuni in lista`() {
         assertTrue(RemoteLogic.longPressOkOpensMenu(ctx(Overlay.NONE)))
         assertTrue(RemoteLogic.longPressOkOpensMenu(ctx(Overlay.CHANNELS)))
         assertTrue(RemoteLogic.longPressOkOpensMenu(ctx(Overlay.SEARCH)))
@@ -197,57 +197,47 @@ class RemoteLogicTest {
     }
 
     @Test
-    fun `meniu rotund navigare geometrica pe cerc 8 butoane`() {
-        // Ordinea pe cerc, de sus, în sensul acelor de ceasornic:
-        // 0 Canale, 1 Grupuri, 2 Ghid TV, 3 Favorite, 4 Căutare,
-        // 5 Subtitrări, 6 Audio, 7 Setări.
+    fun `disc circular navigare geometrica centru si puncte cardinale`() {
+        // 0 centru Setări, 1 sus Format, 2 dreapta Program,
+        // 3 jos Play-Pauză, 4 stânga Audio (referința lui Manu).
         val up = RemoteLogic.CircleDirection.UP
         val down = RemoteLogic.CircleDirection.DOWN
         val left = RemoteLogic.CircleDirection.LEFT
         val right = RemoteLogic.CircleDirection.RIGHT
+        val positions = RemoteLogic.playerDiscPositions()
+        assertEquals(5, positions.size)
         fun next(current: Int, direction: RemoteLogic.CircleDirection) =
-            RemoteLogic.nextOnCircle(current, direction, 8)
+            RemoteLogic.nextOnCircle(current, direction, positions)
 
-        // Din butonul de sus: dreapta/stânga = vecinii de pe cerc,
-        // jos = cel mai apropiat buton de dedesubt, sus = rămâne.
-        assertEquals(1, next(0, right))
-        assertEquals(7, next(0, left))
-        assertEquals(1, next(0, down))
-        assertEquals(0, next(0, up))
-        // Din dreapta (Ghid TV): sus/jos = vecinii, stânga = înapoi
-        // pe cerc, dreapta = rămâne (nu e nimic mai la dreapta).
+        // Din centru fiecare direcție ajunge la iconița ei.
+        assertEquals(1, next(0, up))
+        assertEquals(2, next(0, right))
+        assertEquals(3, next(0, down))
+        assertEquals(4, next(0, left))
+        // Înapoi spre centru cu direcția opusă.
+        assertEquals(0, next(1, down))
+        assertEquals(0, next(2, left))
+        assertEquals(0, next(3, up))
+        assertEquals(0, next(4, right))
+        // Pe margine, lateralul merge la vecinul cardinal.
+        assertEquals(2, next(1, right))
+        assertEquals(4, next(1, left))
         assertEquals(1, next(2, up))
         assertEquals(3, next(2, down))
-        assertEquals(1, next(2, left))
+        // Spre exterior rămâne pe loc.
+        assertEquals(1, next(1, up))
         assertEquals(2, next(2, right))
-        // Din jos (Căutare) și din stânga (Audio).
-        assertEquals(3, next(4, up))
-        assertEquals(4, next(4, down))
-        assertEquals(5, next(4, left))
-        assertEquals(3, next(4, right))
-        assertEquals(7, next(6, up))
-        assertEquals(5, next(6, down))
-        assertEquals(6, next(6, left))
-        assertEquals(7, next(6, right))
-        // Parcurgerea completă a cercului cu Jos, pas cu pas.
-        var current = 0
-        val visited = mutableListOf(current)
-        repeat(4) {
-            current = next(current, down)
-            visited += current
-        }
-        assertEquals(listOf(0, 1, 2, 3, 4), visited)
-        // Pozițiile: primul buton sus, al treilea la dreapta.
-        val positions = RemoteLogic.circlePositions(8)
-        assertEquals(8, positions.size)
-        assertTrue(kotlin.math.abs(positions[0].y + 1.0) < 1e-9)
-        assertTrue(kotlin.math.abs(positions[2].x - 1.0) < 1e-9)
-        // Index invalid / cerc gol: rămâne pe loc.
-        assertEquals(0, RemoteLogic.nextOnCircle(0, down, 0))
+        assertEquals(3, next(3, down))
+        assertEquals(4, next(4, left))
+        // OK scurt în redare rămâne lista clasică, nu discul.
+        assertEquals(
+            Action.OPEN_CHANNELS,
+            RemoteLogic.actionFor(RemoteKey.OK, ctx(Overlay.NONE))
+        )
     }
 
     @Test
-    fun `in meniul rotund d-pad muta pe cerc ok confirma fara apasare lunga`() {
+    fun `in discul circular d-pad muta pe disc ok confirma fara apasare lunga`() {
         val round = ctx(Overlay.ROUND_MENU)
         assertEquals(
             Action.ROUND_MOVE_UP,

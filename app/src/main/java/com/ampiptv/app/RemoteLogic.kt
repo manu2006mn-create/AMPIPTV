@@ -61,7 +61,7 @@ object RemoteLogic {
     /** Indiciile afișate pe ecran: doar butoane care există pe Thomson. */
     val THOMSON_HINTS = listOf(
         "OK Listă",
-        "Ține OK apăsat: Meniu canal",
+        "Ține OK apăsat: Setări circulare",
         "TV Grupuri",
         "⚙ Setări",
         "CH Canal"
@@ -75,10 +75,11 @@ object RemoteLogic {
     }
 
     /**
-     * Apăsarea lungă pe OK deschide meniul de acțiuni al canalului
-     * (Favorite, Program, Info, A-Z, Căutare, Subtitrări, Sincronizare)
-     * acolo unde există un canal selectat/redat. În Setări/Grupuri OK
-     * rămâne confirmare simplă, fără întârziere.
+     * Apăsarea lungă pe OK: în redare (fără panou) deschide discul mic
+     * circular de setări din referința lui Manu; în lista de canale /
+     * căutare deschide acțiunile canalului selectat. OK scurt rămâne
+     * lista clasică în redare și confirmare în panouri. În
+     * Setări/Grupuri/disc OK e confirmare simplă, fără întârziere.
      */
     fun longPressOkOpensMenu(ctx: Context): Boolean = when (ctx.overlay) {
         Overlay.NONE, Overlay.CHANNELS -> true
@@ -88,7 +89,7 @@ object RemoteLogic {
         else -> false
     }
 
-    // ---------- meniul principal ROTUND (clasic Smart IPTV) ----------
+    // ---------- discul mic circular de setări (clasic) ----------
 
     /** Direcția D-pad pe cercul meniului rotund. */
     enum class CircleDirection { UP, DOWN, LEFT, RIGHT }
@@ -157,6 +158,22 @@ object RemoteLogic {
         }
         return best
     }
+
+    /**
+     * Pozițiile discului mic circular de setări (referința lui Manu):
+     * 0 = centru (Setări/cheie), 1 = sus (Format), 2 = dreapta
+     * (Program/ceas), 3 = jos (Play-Pauză), 4 = stânga (Audio).
+     * Navigarea geometrică [nextOnCircle] merge neschimbată pe ele:
+     * din centru fiecare direcție ajunge la iconița ei, iar spre
+     * centru te întorci cu direcția opusă.
+     */
+    fun playerDiscPositions(): List<CirclePoint> = listOf(
+        CirclePoint(0.0, 0.0),
+        CirclePoint(0.0, -1.0),
+        CirclePoint(1.0, 0.0),
+        CirclePoint(0.0, 1.0),
+        CirclePoint(-1.0, 0.0)
+    )
 
     /** Ca mai sus, pentru [count] butoane dispuse cu [circlePositions]. */
     fun nextOnCircle(current: Int, direction: CircleDirection, count: Int): Int =

@@ -193,7 +193,7 @@ class Store(context: Context) {
         prefs.edit().putInt(KEY_SWITCH_TYPE, index).apply()
     }
 
-    /** Reîncarcă lista de pe server la fiecare pornire (implicit pornit). */
+    /** Reîncărcare automată listă la pornire + periodic (implicit Auto). */
     fun reloadOnStart(): Boolean = prefs.getBoolean(KEY_RELOAD_ON_START, true)
     fun setReloadOnStart(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_RELOAD_ON_START, enabled).apply()
@@ -205,8 +205,12 @@ class Store(context: Context) {
         prefs.edit().putInt(KEY_THEME_SHADE, index).apply()
     }
 
-    /** Butoane Stânga/Dreapta în listă: 0 pagini, 1 schimbă grupul. */
-    fun lrButtonsIndex(): Int = prefs.getInt(KEY_LR_BUTTONS, 0)
+    /**
+     * Butoane Stânga/Dreapta în listă: 0 pagini, 1 schimbă grupul.
+     * Implicit 1 („Schimbă grupul”), ca în referința lui Manu:
+     * telecomanda Thomson nu are taste colorate pentru grupuri.
+     */
+    fun lrButtonsIndex(): Int = prefs.getInt(KEY_LR_BUTTONS, 1)
     fun setLrButtonsIndex(index: Int) {
         prefs.edit().putInt(KEY_LR_BUTTONS, index).apply()
     }
@@ -215,6 +219,41 @@ class Store(context: Context) {
     fun epgEnabled(): Boolean = prefs.getBoolean(KEY_EPG_ENABLED, true)
     fun setEpgEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_EPG_ENABLED, enabled).apply()
+    }
+
+    /** Format imagine din discul circular: 0 Normal, 1 Umple, 2 Zoom. */
+    fun aspectModeIndex(): Int = prefs.getInt(KEY_ASPECT_MODE, 0)
+    fun setAspectModeIndex(index: Int) {
+        prefs.edit().putInt(KEY_ASPECT_MODE, index).apply()
+    }
+
+    /** Rată de reîmprospătare afișaj automată după cadrajul canalului. */
+    fun displayRefreshAuto(): Boolean =
+        prefs.getBoolean(KEY_DISPLAY_REFRESH_AUTO, true)
+    fun setDisplayRefreshAuto(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_DISPLAY_REFRESH_AUTO, enabled).apply()
+    }
+
+    /** Culoarea textului EPG (index în ClassicLogic.EPG_TEXT_COLORS). */
+    fun epgTextColorIndex(): Int = prefs.getInt(KEY_EPG_TEXT_COLOR, 0)
+    fun setEpgTextColorIndex(index: Int) {
+        prefs.edit().putInt(KEY_EPG_TEXT_COLOR, index).apply()
+    }
+
+    /** Pornire automată la boot/trezire (implicit pornită). */
+    fun autostartOnBoot(): Boolean =
+        prefs.getBoolean(KEY_AUTOSTART_ON_BOOT, true)
+    fun setAutostartOnBoot(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTOSTART_ON_BOOT, enabled).apply()
+    }
+
+    /** Când s-a reîncărcat lista ultima dată (0 = niciodată). */
+    fun lastPlaylistReloadAt(): Long =
+        prefs.getLong(KEY_LAST_PLAYLIST_RELOAD, 0L)
+    fun markPlaylistReloaded() {
+        prefs.edit()
+            .putLong(KEY_LAST_PLAYLIST_RELOAD, System.currentTimeMillis())
+            .apply()
     }
 
     /** Ultimul canal redat (cheie + grup), pentru pornire direct pe el. */
@@ -247,6 +286,11 @@ class Store(context: Context) {
         private const val KEY_LR_BUTTONS = "lr_buttons"
         private const val KEY_LAST_CHANNEL = "last_channel_key"
         private const val KEY_LAST_GROUP = "last_channel_group"
+        private const val KEY_ASPECT_MODE = "aspect_mode"
+        private const val KEY_DISPLAY_REFRESH_AUTO = "display_refresh_auto"
+        private const val KEY_EPG_TEXT_COLOR = "epg_text_color"
+        private const val KEY_AUTOSTART_ON_BOOT = "autostart_on_boot"
+        private const val KEY_LAST_PLAYLIST_RELOAD = "last_playlist_reload"
         private val UUID_PATTERN = Regex(
             "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
         )

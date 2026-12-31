@@ -1,7 +1,7 @@
 # AMPIPTV — aplicația nouă
 
 Aplicație IPTV pentru Android TV / Fire TV (și telefon/tabletă), în
-**varianta clasică Smart TV (1.2.7)**, modelul cerut de Manu din video:
+**varianta clasică Smart TV (1.2.9)**, modelul cerut de Manu din video:
 imaginea canalului e fullscreen în fundal tot timpul, fără ecran Acasă
 cu hero/carduri. Lista de canale, grupurile și setările sunt panouri
 semi-transparente închise peste imagine, în stânga. Branding propriu
@@ -37,26 +37,27 @@ Serverul Cloudflare existent nu a trebuit modificat: înregistrarea cu
 e-mail, panoul administratorului, starea de aprobare/abonament și lista
 pusă din panou existau deja și sunt refolosite ca atare.
 
-## Ce face aplicația (varianta clasică, 1.2.7)
+## Ce face aplicația (varianta clasică, 1.2.9)
 
 - **Pornire direct pe canal:** după activare pornește ultimul canal
   memorat, fullscreen; dacă nu există, se deschide lista de canale peste
   fundalul cu logo. Fără ecran Acasă.
-- **Meniu principal ROTUND (1.2.7):** ca în Smart IPTV clasic,
-  butoane rotunde în cerc în jurul logo-ului AMPIPTV, peste imaginea
-  care continuă să ruleze: Canale (sus), Grupuri, Ghid TV, Favorite,
-  Căutare (jos), Subtitrări, Audio, Setări. Se deschide din butonul
-  „◎ Meniu rotund” (bara de info / panouri), din „Meniu principal
-  (rotund)” din meniul canalului (apăsare lungă OK) sau cu tasta MENU
-  unde există. D-pad-ul mută selecția geometric, la butonul cel mai
-  apropiat în direcția apăsată (butonul selectat e mărit, cu contur
-  argintiu), OK deschide, Back închide fără să oprească redarea.
-  Meniul canalului de la apăsarea lungă pe OK rămâne neschimbat.
-- **Pornire mai rapidă a canalelor (1.2.7):** buffer de pornire mai
-  mic (implicit „Mediu”: 800ms pornire / 1500ms reluare, înainte
-  1500/3000ms; toate presetările reduse proporțional), timeout-uri
-  HTTP explicite (conectare 6s, citire 12s) și log cu timpul până la
-  prima imagine („Prima imagine după X ms”).
+- **Disc mic circular de setări (1.2.9):** OK scurt în redare =
+  lista clasică; **apăsare lungă pe OK în redare = discul mic
+  circular** din referința lui Manu, centrat peste imagine:
+  Format/aspect sus, Program/ceas dreapta, Play-Pauză jos,
+  Audio/muzică stânga, Setări/cheie în centru (selectat inițial, inel
+  deschis). Toate funcționează real; Format și Play-Pauză rămân pe
+  disc cu efect imediat. Canale/Grupuri/Ghid/Favorite/Căutare/
+  Subtitrări sunt în panoul Setări (nivelul doi). D-pad geometric,
+  Back închide fără oprirea redării. În listă, apăsarea lungă pe OK
+  rămâne acțiunile canalului.
+- **Pornire/schimbare canal mai rapidă (1.2.9):** buffer implicit
+  „Mediu · 500 ms” (reluare 1000 ms), timeout-uri HTTP 4s/10s,
+  pornire adaptivă live cel mult HD apoi urcare automată la Full HD,
+  preîncărcare sigură a vecinilor HLS (manifest + segment, fără
+  player secundar/audio dublu) și log „Prima imagine după X ms”.
+  Canalele virtuale/auto-advance nu sunt plafonate sau preîncărcate.
 - **Lista de canale:** panou semi-transparent închis peste imagine, în
   stânga (~jumătate de ecran), antet cu stea + grupul curent + ceas,
   rânduri numerotate continuu (număr, stea, nume, insignă HD/fHD/SD/4K
@@ -66,7 +67,7 @@ pusă din panou existau deja și sunt refolosite ca atare.
   Sport”) apar ca rânduri-antet în listă (Generale, Sport, Documentare,
   Copii, Muzică, Regionale…), fără date inventate. Jos: butoane
   vizibile Meniu / TV Grupuri / ⚙ Setări / Căutare + indicii Thomson
-  (OK listă, ține OK apăsat = meniu canal, Back închide, ◀ ▶ pagină,
+  (OK listă, ține OK în redare = disc circular, în listă = acțiuni, Back închide, ◀ ▶ schimbă grupul,
   CH▲▼ canal), fără taste colorate/cifre. Titlurile din catalog se
   afișează curat, fără sufixe brute de URL/token, cu durata separat
   în dreapta când există în nume.
@@ -93,7 +94,8 @@ pusă din panou existau deja și sunt refolosite ca atare.
   continuă în fundal sub toate panourile (fără mini-player).
 - **Taste (telecomanda reală Thomson a lui Manu, fără taste colorate,
   cifre, MENU sau CC):** OK (central) = lista de canale / redă canalul
-  selectat; **apăsare lungă pe OK pe un canal = meniu de acțiuni**
+  selectat; **apăsare lungă pe OK în redare = disc circular de
+  setări**, iar pe un canal din listă = meniu de acțiuni
   navigabil cu D-pad (Favorite, Program EPG, Info, Grupuri, A-Z,
   Căutare, salt la număr cu tastatura pe ecran, Subtitrări,
   Sincronizare traducere, Audio, Setări). Back = închide panoul fără
@@ -103,8 +105,8 @@ pusă din panou existau deja și sunt refolosite ca atare.
   următor/anterior oriunde**, fără să închidă panoul. **Butonul TV =
   Grupuri** (GUIDE/TV/TV_CONTENTS_MENU, cum îl livrează firmware-ul).
   **Rotița ⚙ = Setări clasice** dacă sistemul o livrează aplicației
-  (KEYCODE_SETTINGS); altfel Setările sunt în meniul de la apăsarea
-  lungă pe OK. Căutarea și saltul la număr folosesc tastatura pe
+  (KEYCODE_SETTINGS); altfel Setările sunt în centrul discului de la
+  apăsarea lungă pe OK. Căutarea și saltul la număr folosesc tastatura pe
   ecran, din meniu. Telecomenzile altor clienți cu taste
   colorate/cifre/MENU/CC rămân echivalente (roșu Info, galben
   Favorite, verde Program, albastru Grupuri, cifre = salt la număr),
@@ -114,18 +116,20 @@ pusă din panou existau deja și sunt refolosite ca atare.
   secunde sau dă eroare, aplicația reîncearcă automat o dată, apoi
   arată mesaj clar cu Reîncearcă / Lista de canale, fără spinner la
   nesfârșit.
-- **Setări clasice, doar reale:** panou semi-transparent peste imagine,
-  etichetă stânga / valoare dreapta cu ◀ ▶, selectat cu linii albastre:
-  mărime buffer aplicată real în Media3 (DefaultLoadControl:
-  Mic/Mediu/Mare/Foarte mare, player recreat păstrând poziția), tip
-  schimbare canal (ecran negru / imagine înghețată, prin
-  `setKeepContentOnPlayerReset`), reîncărcare listă la pornire, culoare
-  temă (nuanțe albastru-argintiu), Ghid TV EPG pornit/oprit +
-  reîmprospătare, sincronizare traducere, cont/activare e-mail,
-  reîmprospătează lista, verifică actualizări, informații
-  dispozitiv/versiune, ajutor taste și **„Butoane Stânga/Dreapta în
-  listă”** (ca în modelul clasic: derulare rapidă pe pagini sau
-  schimbă grupul, la alegerea utilizatorului). Fără setări moarte,
+- **Setări clasice, doar reale:** dreptunghi semitransparent centrat
+  peste imagine, etichetă stânga / valoare deschisă dreapta cu ◀ ▶,
+  selectat subliniat sus/jos: mărime buffer în ms aplicată real în
+  Media3, tip schimbare canal, format imagine, rată de
+  reîmprospătare afișaj Auto, pistă audio, subtitrări, **Butoane
+  Stânga/Dreapta în listă = Schimbă grupul** (implicit),
+  **Reîncărcare listă la pornire = Auto** (la pornire + periodic +
+  la trezire, fără întreruperea redării; manual rămâne „Reîncarcă
+  lista acum” cu data ultimei reîncărcări), pornire automată la
+  boot/trezire, culoare temă, culoare text EPG, Ghid TV, navigare
+  Canale/Grupuri/Favorite/Căutare, sincronizare traducere, cont,
+  informații dispozitiv/versiune reală, actualizări, ajutor taste.
+  Fără setări decorative (tunneled/audio decoder fix/Lock Device ID
+  omise intenționat), fără setări moarte,
   fără Lock MAC,
   fără adăugare playlist/Xtream/cod TV/Premium.
 - **Ghid TV (EPG XMLTV real):** sursa e întâi antetul playlistului
