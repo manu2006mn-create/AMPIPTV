@@ -878,7 +878,7 @@ class MainActivity : AppCompatActivity() {
         emailInput.requestFocus()
     }
 
-    private fun showWaiting(email: String, registerFirst: Boolean) {
+    private fun showWaiting(email: String, registerFirst: Boolean, reactivate: Boolean = false) {
         screen = Screen.WAITING
         overlay = Overlay.NONE
         val generation = ++pairingGeneration
@@ -927,7 +927,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(root)
         checkBtn.requestFocus()
 
-        io.execute { pollActivation(generation, email, registerFirst, title, status, spin) }
+        io.execute { pollActivation(generation, email, registerFirst, title, status, spin, reactivate) }
     }
 
     /** Înregistrare + polling stare, ca vechea aplicație. Fir de fundal. */
@@ -937,14 +937,16 @@ class MainActivity : AppCompatActivity() {
         registerFirst: Boolean,
         title: TextView,
         status: TextView,
-        spin: ProgressBar
+        spin: ProgressBar,
+        reactivate: Boolean = false
     ) {
         val client = ActivationClient(store)
         var needRegister = registerFirst
+        var useReactivate = reactivate
         while (generation == pairingGeneration) {
             val result = if (needRegister) {
                 needRegister = false
-                client.register(email)
+                client.register(email, reactivate = useReactivate)
             } else {
                 client.status()
             }
@@ -979,7 +981,17 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 ActivationResult.UnknownDevice -> {
+                    // Dispozitiv/cont șters din panou: cerem reactivarea
+                    // automat, cu e-mailul salvat; administratorul aprobă.
                     needRegister = true
+                    useReactivate = true
+                    main.post {
+                        if (generation != pairingGeneration) return@post
+                        title.text = "Reactivare cont"
+                        status.text = "Dispozitivul nu mai există în panou. " +
+                            "Am trimis cererea de reactivare pentru $email; " +
+                            "după aprobarea administratorului canalele revin automat."
+                    }
                     continue
                 }
                 ActivationResult.Revoked -> {
@@ -988,7 +1000,8 @@ class MainActivity : AppCompatActivity() {
                         if (generation != pairingGeneration) return@post
                         title.text = "Acces dezactivat"
                         status.text = "Acest dispozitiv a fost dezactivat de administrator. " +
-                            "Contactează administratorul; după reactivare accesul revine automat."
+                            "Apasă „Reactivează contul” ca să trimiți cererea; " +
+                            "după aprobarea administratorului accesul revine automat."
                     }
                 }
                 is ActivationResult.Error -> main.post {
@@ -1100,10 +1113,24 @@ class MainActivity : AppCompatActivity() {
                     blockAccess(
                         "Acces dezactivat",
                         "Acest dispozitiv a fost dezactivat de administrator. " +
-                            "Contactează administratorul."
+                            "Apasă „Reactivează contul” pentru cerere nouă."
                     )
                 }
-                else -> Unit // pending/eroare de rețea: nu blocăm din asta
+                ActivationResult.UnknownDevice -> main.post {
+                    blockAccess(
+                        "Cont șters din panou",
+                        "Dispozitivul sau contul a fost șters din panoul " +
+                            "administratorului. Apasă „Reactivează contul” " +
+                            "ca să trimiți cererea cu e-mailul tău, fără reinstalare."
+                    )
+                }
+                ActivationResult.Pending -> main.post {
+                    blockAccess(
+                        "În așteptarea aprobării",
+                        "Cererea de activare/reactivare e la administrator."
+                    )
+                }
+                else -> Unit // eroare de rețea: nu blocăm din asta
             }
         }
     }
@@ -1137,7 +1164,7 @@ class MainActivity : AppCompatActivity() {
         }
         content.addView(title)
         val status = label(
-            "$message\n\nDupă reînnoire, canalele revin automat aici, " +
+            "$message\n\nDupă aprobare, canalele revin automat aici, " +
                 "fără reinstalare.",
             19f, textDim
         ).apply { gravity = Gravity.CENTER }
@@ -1153,10 +1180,21 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
             setPadding(0, dp(28), 0, dp(20))
         })
+        val reactivateBtn = bigButton("Reactivează contul", primary = true) {
+            val savedEmail = store.ownerEmail()
+            if (savedEmail.isNullOrBlank()) {
+                showActivation()
+            } else {
+                showWaiting(savedEmail, registerFirst = true, reactivate = true)
+            }
+        }
+        content.addView(reactivateBtn, LinearLayout.LayoutParams(
+            dp(480), ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
         val checkBtn = bigButton("Verifică acum") { showBlocked(titleText, message) }
         content.addView(checkBtn, LinearLayout.LayoutParams(
             dp(480), ViewGroup.LayoutParams.WRAP_CONTENT
-        ))
+        ).apply { topMargin = dp(14) })
         val changeBtn = bigButton("Schimbă e-mailul") { showActivation() }
         content.addView(changeBtn, LinearLayout.LayoutParams(
             dp(480), ViewGroup.LayoutParams.WRAP_CONTENT
@@ -1164,7 +1202,7 @@ class MainActivity : AppCompatActivity() {
 
         root.addView(content)
         setContentView(root)
-        checkBtn.requestFocus()
+        reactivateBtn.requestFocus()
 
         io.execute {
             pollActivation(generation, email, registerFirst = false, title, status, spin)
@@ -1195,7 +1233,23 @@ class MainActivity : AppCompatActivity() {
                     blockAccess(
                         "Acces dezactivat",
                         "Acest dispozitiv a fost dezactivat de administrator. " +
-                            "Contactează administratorul."
+                            "Apasă „Reactivează contul” pentru cerere nouă."
+                    )
+                }
+            } else if (status is ActivationResult.UnknownDevice) {
+                main.post {
+                    blockAccess(
+                        "Cont șters din panou",
+                        "Dispozitivul sau contul a fost șters din panoul " +
+                            "administratorului. Apasă „Reactivează contul” " +
+                            "ca să trimiți cererea cu e-mailul tău, fără reinstalare."
+                    )
+                }
+            } else if (status is ActivationResult.Pending) {
+                main.post {
+                    blockAccess(
+                        "În așteptarea aprobării",
+                        "Cererea de activare/reactivare e la administrator."
                     )
                 }
             } else if (status is ActivationResult.Active && status.accessActive) {
@@ -1254,7 +1308,16 @@ class MainActivity : AppCompatActivity() {
                         blockAccess(
                             "Acces dezactivat",
                             "Acest dispozitiv a fost dezactivat de administrator. " +
-                                "Contactează administratorul."
+                                "Apasă „Reactivează contul” pentru cerere nouă."
+                        )
+                    }
+                ActivationResult.UnknownDevice ->
+                    main.post {
+                        blockAccess(
+                            "Cont șters din panou",
+                            "Dispozitivul sau contul a fost șters din panoul " +
+                                "administratorului. Apasă „Reactivează contul” " +
+                                "ca să trimiți cererea cu e-mailul tău, fără reinstalare."
                         )
                     }
                 else ->

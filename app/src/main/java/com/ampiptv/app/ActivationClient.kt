@@ -35,7 +35,13 @@ sealed class ActivationResult {
  */
 class ActivationClient(private val store: Store) {
 
-    fun register(email: String): ActivationResult {
+    /**
+     * Înregistrare / cerere de reactivare. Cu [reactivate]=true (butonul
+     * „Reactivează contul” sau dispozitiv șters din panou) serverul pune
+     * dispozitivul dezactivat ori rămas fără client înapoi în așteptarea
+     * aprobării administratorului; fără aprobare nu se dă acces.
+     */
+    fun register(email: String, reactivate: Boolean = false): ActivationResult {
         return try {
             val conn = open("${Config.SERVER_BASE_URL}/api/device/register", "POST")
             val body = JSONObject().apply {
@@ -45,6 +51,7 @@ class ActivationClient(private val store: Store) {
                 put("ownerEmail", email.trim().lowercase())
                 put("platform", "android-tv")
                 put("mac", "")
+                if (reactivate) put("reactivate", true)
             }
             conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             val status = conn.responseCode
@@ -53,8 +60,11 @@ class ActivationClient(private val store: Store) {
             when (status) {
                 200, 201 -> {
                     val json = JSONObject(text)
-                    if (json.optString("status") == "active") status()
-                    else ActivationResult.Pending
+                    when (json.optString("status")) {
+                        "active" -> status()
+                        "revoked" -> ActivationResult.Revoked
+                        else -> ActivationResult.Pending
+                    }
                 }
                 400 -> ActivationResult.Error(
                     JSONObject(text).optString("error", "Datele de activare nu sunt valide.")
@@ -89,9 +99,9 @@ class ActivationClient(private val store: Store) {
                 status == 403 && json.optString("status") == "revoked" ->
                     ActivationResult.Revoked
                 status == 401 -> ActivationResult.UnknownDevice
-                status == 404 -> ActivationResult.Error(
-                    "Clientul asociat nu mai există. Spune-i administratorului."
-                )
+                // Clientul asociat a fost șters din panou: ca dispozitivul
+                // șters, se poate cere reactivarea din aplicație.
+                status == 404 -> ActivationResult.UnknownDevice
                 else -> ActivationResult.Error(
                     "Serverul de activare a răspuns cu HTTP $status. Încearcă din nou."
                 )
