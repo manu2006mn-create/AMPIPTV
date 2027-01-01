@@ -70,18 +70,18 @@ android {
         }
     }
 
-    // Două variante din același cod:
-    // - standard: Fire TV / Android modern, targetSdk 35;
-    // - legacy: Thomson Android TV 9 (UnionTV) și instalatori vechi,
-    //   targetSdk 29 (ca pachetele TV consacrate care se instalează pe
-    //   acest firmware), manifest curățat în src/legacy și APK separat
-    //   AMPIPTV-legacy.apk. compileSdk rămâne 35 pentru că bibliotecile
-    //   AndroidX/Media3 actuale cer platformă nouă la compilare.
+    // O SINGURĂ aplicație pentru Android 9 (API 28) în sus: ambele
+    // flavor-uri (păstrate doar pentru workflow-ul existent) produc
+    // același APK unic AMPIPTV-universal.apk, cu configurația dovedită
+    // pe Thomson Android TV 9 / UnionTV: targetSdk 29, manifest curățat
+    // (src/standard = src/legacy), semnare v1+v2 stabilă. Merge pe
+    // Thomson, Fire TV, Android modern și emulator. compileSdk rămâne
+    // 35 pentru că bibliotecile AndroidX/Media3 cer platformă nouă.
     flavorDimensions += "device"
     productFlavors {
         create("standard") {
             dimension = "device"
-            targetSdk = 35
+            targetSdk = 29
             buildConfigField(
                 "String",
                 "UPDATE_APK_FILE_NAME",
@@ -94,7 +94,7 @@ android {
             buildConfigField(
                 "String",
                 "UPDATE_APK_FILE_NAME",
-                "\"AMPIPTV-legacy.apk\""
+                "\"AMPIPTV-universal.apk\""
             )
         }
     }

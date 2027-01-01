@@ -22,13 +22,8 @@
     <uses-permission
         android:name="com.ampiptv.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
         tools:node="remove" />
-    <!-- Fără permisiunea sensibilă de instalare pachete pe legacy:
-         unele instalatoare vendor vechi refuză silențios pachete care
-         o cer. Actualizările pe acest televizor se fac manual cu
-         codul Downloader, nu din aplicație. -->
-    <uses-permission
-        android:name="android.permission.REQUEST_INSTALL_PACKAGES"
-        tools:node="remove" />
+    <!-- REQUEST_INSTALL_PACKAGES rămâne: actualizarea automată din
+         aplicație descarcă APK-ul unic și pornește instalatorul. -->
 
     <application
         android:banner="@drawable/tv_banner"

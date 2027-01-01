@@ -321,6 +321,10 @@ class MainActivity : AppCompatActivity() {
         setVolumeControlStream(AudioManager.STREAM_MUSIC)
         store = Store(this)
         favorites = store.favorites()
+        // Actualizare automată: verificăm la fiecare pornire, indiferent
+        // de ecran (activare, blocat sau canale); dacă există versiune
+        // nouă se descarcă singură și pornește instalatorul.
+        checkForUpdate(manual = false)
         accent = ClassicLogic.themeShade(store.themeShadeIndex()).accentArgb
         val email = store.ownerEmail()
         when {
@@ -333,8 +337,13 @@ class MainActivity : AppCompatActivity() {
                     val parsed = store.readPlaylist()
                         ?.let { M3uParser.parse(it) }
                         .orEmpty()
+                    // Dispozitiv șters/dezactivat/expirat din panou:
+                    // nu se mai redă nimic, nici canalele gratuite din
+                    // lista cache. Eroare de rețea = lăsăm cache-ul.
+                    val access = ActivationClient(store).status()
                     main.post {
                         if (screen == Screen.BLOCKED) return@post
+                        if (blockIfAccessDenied(access)) return@post
                         setChannels(parsed)
                         if (channels.isEmpty()) {
                             showWaiting(email, registerFirst = false)
@@ -342,7 +351,6 @@ class MainActivity : AppCompatActivity() {
                             enterTv(autoplayLast = true)
                             if (store.reloadOnStart()) syncPlaylistInBackground()
                             loadEpgInBackground()
-                            checkForUpdate(manual = false)
                             checkAccessInBackground()
                             main.postDelayed(
                                 accessCheckRunnable, ACCESS_CHECK_INTERVAL_MS
@@ -660,11 +668,10 @@ class MainActivity : AppCompatActivity() {
         packageManager.getPackageInfo(packageName, 0).versionName ?: "?"
     } catch (_: Exception) { "?" }
 
+    private var autoUpdateStarted = false
+
     private fun checkForUpdate(manual: Boolean) {
-        if (!manual) {
-            val snoozed = store.updateSnoozedAt()
-            if (System.currentTimeMillis() - snoozed < 24L * 60 * 60 * 1000) return
-        }
+        if (!manual && autoUpdateStarted) return
         if (manual) toast("Verific actualizările…")
         io.execute {
             val remote = try {
@@ -676,8 +683,13 @@ class MainActivity : AppCompatActivity() {
                         toast("Nu am putut verifica actualizările. Verifică internetul.")
                     }
                     UpdateChecker.isNewer(remote, installedVersionCode()) -> {
-                        if (!updateDialogShown && (manual || overlay == Overlay.NONE)) {
-                            showUpdateDialog(remote)
+                        // Automat, fără descărcare manuală: descarcă și
+                        // pornește instalatorul (Android cere doar
+                        // confirmarea finală de instalare, o apăsare).
+                        if (!autoUpdateStarted) {
+                            autoUpdateStarted = true
+                            toast("Actualizare nouă ${remote.versionName}: o descarc automat…")
+                            downloadAndInstallUpdate()
                         }
                     }
                     manual -> toast(
@@ -1086,6 +1098,47 @@ class MainActivity : AppCompatActivity() {
                     status.text = result.message + "\nReîncerc automat…"
                 }
                 false
+            }
+            else -> false
+        }
+    }
+
+    /**
+     * True dacă accesul e refuzat (șters/dezactivat/expirat/în așteptare)
+     * și ecranul de blocare cu „Reactivează contul” a fost arătat.
+     * Eroarea de rețea nu blochează.
+     */
+    private fun blockIfAccessDenied(result: ActivationResult): Boolean {
+        return when (result) {
+            is ActivationResult.Active -> {
+                if (result.accessActive) false else {
+                    blockAccess(
+                        "Abonament expirat",
+                        "Abonamentul a expirat sau este inactiv. " +
+                            "Apasă „Reactivează contul” pentru cerere nouă."
+                    ); true
+                }
+            }
+            ActivationResult.Revoked -> {
+                blockAccess(
+                    "Acces dezactivat",
+                    "Acest dispozitiv a fost dezactivat de administrator. " +
+                        "Apasă „Reactivează contul” pentru cerere nouă."
+                ); true
+            }
+            ActivationResult.UnknownDevice -> {
+                blockAccess(
+                    "Cont șters din panou",
+                    "Dispozitivul sau contul a fost șters din panoul " +
+                        "administratorului. Apasă „Reactivează contul” " +
+                        "ca să trimiți cererea cu e-mailul tău, fără reinstalare."
+                ); true
+            }
+            ActivationResult.Pending -> {
+                blockAccess(
+                    "În așteptarea aprobării",
+                    "Cererea de activare/reactivare e la administrator."
+                ); true
             }
             else -> false
         }
@@ -5240,7 +5293,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     companion object {
-        private const val ACCESS_CHECK_INTERVAL_MS = 15L * 60 * 1000
+        private const val ACCESS_CHECK_INTERVAL_MS = 5L * 60 * 1000
         private const val INFO_BAR_MS = 4_000L
         private const val NUMBER_JUMP_MS = 1_800L
         private const val OK_LONG_PRESS_MS = 600L

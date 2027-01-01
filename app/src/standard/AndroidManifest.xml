@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Varianta legacy pentru Thomson Android TV 9 (UnionTV, API 28).
+  Instalatorul vechi a refuzat pachetul standard cu „problemă la
+  analizarea pachetului” chiar și după semnarea v1+v2, deci aici:
+  - scoatem atributul android:exported (apărut în API 31) din componente;
+    la targetSdk 28 valorile implicite sunt aceleași pentru componentele
+    noastre (activity/receiver cu intent-filter = exportate, provider = nu);
+  - scoatem permisiunea DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION adăugată
+    de AndroidX pentru Android 13+, inutilă pe API 28;
+  - scoatem receiverul ProfileInstaller (optimizare de pornire pentru
+    Android modern), ca manifestul să rămână cât mai simplu.
+  Iconița adaptivă legacy folosește fundal de culoare solidă în loc de
+  vector (vezi res/mipmap-anydpi-v26 din acest source set).
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <permission
+        android:name="com.ampiptv.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+        tools:node="remove" />
+    <uses-permission
+        android:name="com.ampiptv.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+        tools:node="remove" />
+    <!-- REQUEST_INSTALL_PACKAGES rămâne: actualizarea automată din
+         aplicație descarcă APK-ul unic și pornește instalatorul. -->
+
+    <application
+        android:banner="@drawable/tv_banner"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
+        tools:replace="android:banner,android:icon,android:roundIcon">
+
+        <!-- Fără orientare forțată pe legacy: pachetele TV care se
+             instalează pe UnionTV/Android 9 lasă screenOrientation
+             nespecificat și declară landscape required=false (în
+             manifestul principal). Ecranul televizorului e landscape
+             oricum, deci interfața rămâne cum trebuie. -->
+        <activity
+            android:name=".MainActivity"
+            tools:remove="android:exported,android:screenOrientation" />
+
+        <receiver
+            android:name=".BootReceiver"
+            tools:remove="android:exported" />
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            tools:remove="android:exported" />
+
+        <receiver
+            android:name="androidx.profileinstaller.ProfileInstallReceiver"
+            tools:node="remove" />
+    </application>
+</manifest>
