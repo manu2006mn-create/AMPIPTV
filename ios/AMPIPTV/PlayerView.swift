@@ -1415,10 +1415,10 @@ struct VolumeControlView: View {
                 in: 0...1)
                 .tint(Theme.accent)
                 .accessibilityLabel("Volum")
-            Text("\(Int(((playback.isMuted ? 0 : playback.volume) * 100).rounded()))%")
+            Text("Volum \(Int(((playback.isMuted ? 0 : playback.volume) * 100).rounded()))%")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(Theme.silver)
-                .frame(width: 42, alignment: .trailing)
+                .frame(width: 74, alignment: .trailing)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 4)
@@ -1612,7 +1612,7 @@ struct PlayerView: View {
                 app.toggleFavorite(channel)
             }
             actionDivider
-            actionButton(icon: "captions.bubble", label: "Subtitrări",
+            actionButton(icon: "captions.bubble.fill", label: "CC Subtitrări",
                          tint: Theme.silver) {
                 Task {
                     await playback.refreshTracks()
@@ -1852,11 +1852,11 @@ struct PlayerView: View {
                             .font(.system(size: 30, weight: .bold))
                             .foregroundStyle(Theme.onAccent)
                             .offset(x: playback.isPlaying ? 0 : 3)
-                            .frame(width: 80, height: 80)
+                            .frame(width: 92, height: 92)
                             .background(Circle().fill(Theme.accentGradient))
                             .overlay(Circle().stroke(Theme.silver, lineWidth: 1.5))
-                            .shadow(color: Color.black.opacity(0.45),
-                                    radius: 10, y: 3)
+                            .shadow(color: Theme.accent.opacity(0.65),
+                                    radius: 18, y: 4)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(playback.isPlaying ? "Pauză" : "Redă")
@@ -1906,7 +1906,7 @@ struct PlayerView: View {
             Circle()
                 .fill(Theme.accent)
                 .frame(width: 8, height: 8)
-            Text("ÎN DIRECT")
+            Text("ACUM SE REDĂ")
                 .font(.caption.weight(.bold))
                 .foregroundStyle(Theme.textPrimary)
         }

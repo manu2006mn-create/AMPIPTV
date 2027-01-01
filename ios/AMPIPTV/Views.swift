@@ -82,7 +82,7 @@ struct ContentView: View {
         .alert("Actualizare disponibilă", isPresented: Binding(
             get: { app.updateAvailable != nil },
             set: { if !$0 { app.snoozeUpdate() } })) {
-            Button("Deschide release-ul") {
+            Button("Descarcă IPA") {
                 if let url = URL(string: UpdateChecker.releaseURL) {
                     UIApplication.shared.open(url)
                 }
@@ -92,8 +92,10 @@ struct ContentView: View {
         } message: {
             Text("Există AMPIPTV \(app.updateAvailable?.versionName ?? "") " +
                  "(acum ai \(app.installedVersionName)). Pe iPhone actualizarea " +
-                 "se instalează prin iloader: descarcă AMPIPTV.ipa din " +
-                 "release-ul ios-test și importă-l în iloader (Import IPA).")
+                 "se instalează fără cablu cu SideStore: descarcă " +
+                 "AMPIPTV.ipa pe iPhone, apoi în SideStore apasă + și " +
+                 "alege fișierul (Wi-Fi + VPN local pornit). Fără " +
+                 "SideStore, importă-l în iloader de pe PC.")
         }
         .alert("AMPIPTV", isPresented: Binding(
             get: { app.errorMessage != nil },
@@ -384,21 +386,6 @@ struct MainTabView: View {
             tabButton(.home)
             tabButton(.catalog)
 
-            Button {
-                showAccountSheet = true
-            } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 26, weight: .bold))
-                    .foregroundStyle(Theme.onAccent)
-                    .frame(width: 60, height: 60)
-                    .background(Circle().fill(Theme.accentGradient))
-                    .overlay(Circle().stroke(Theme.silver, lineWidth: 1.5))
-                    .shadow(color: Theme.accent.opacity(0.45), radius: 10, y: 3)
-            }
-            .buttonStyle(.plain)
-            .frame(maxWidth: .infinity)
-            .offset(y: -16)
-            .accessibilityLabel("Cont și listă")
 
             tabButton(.favorites)
             tabButton(.search)
@@ -422,16 +409,16 @@ struct MainTabView: View {
             VStack(spacing: 3) {
                 Image(systemName: tab.systemImage)
                     .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(selected ? Theme.accent : Theme.silverDim)
+                    .foregroundStyle(selected ? .white : Theme.silverDim)
                 Text(tab.title)
                     .font(.caption2.weight(selected ? .bold : .medium))
-                    .foregroundStyle(selected ? Theme.textPrimary : Theme.silverDim)
+                    .foregroundStyle(selected ? .white : Theme.silverDim)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 7)
             .background(
                 RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .fill(selected ? Color.black.opacity(0.45) : Color.clear))
+                    .fill(selected ? Color(red: 0.05, green: 0.45, blue: 0.95) : Color.clear))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

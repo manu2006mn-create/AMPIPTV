@@ -23,8 +23,12 @@ struct HomeView: View {
                            },
                            onSettings: { openRoute(.settings) },
                            onAccount: openAccount)
+                    greeting
+                    heroCard
+                    liveSection
+                    moviesSection
+                    categoriesSection
                     playlistSelector
-                    hero
                     mostWatchedSection
                     groupsSection
                     BottomBarSpacer()
@@ -35,6 +39,201 @@ struct HomeView: View {
             .refreshable { await app.refreshFromServer(silent: true) }
         }
         .navigationBarHidden(true)
+    }
+
+
+    private var greeting: some View {
+        HStack(alignment: .bottom) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Bine ai revenit,")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.silver)
+                Text("Ce vrei să\nurmărești astăzi?")
+                    .font(.system(size: 30, weight: .bold))
+                    .foregroundStyle(Theme.textPrimary)
+            }
+            Spacer(minLength: 0)
+            Text(Self.todayLabel())
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Theme.silver)
+        }
+    }
+
+    private static func todayLabel() -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "ro")
+        f.dateFormat = "EEEE, d MMM"
+        return f.string(from: Date()).capitalized
+    }
+
+    private var heroChannel: Channel? {
+        app.channels.first { $0.section == .movies && $0.logo != nil }
+            ?? app.channels.first { $0.section != .live }
+            ?? app.mostWatched(limit: 1).first
+    }
+
+    @ViewBuilder
+    private var heroCard: some View {
+        if let channel = heroChannel {
+            ZStack(alignment: .bottomLeading) {
+                AsyncImage(url: channel.logo.flatMap(URL.init(string:))) { phase in
+                    if let image = phase.image {
+                        image.resizable().scaledToFill()
+                    } else {
+                        LinearGradient(colors: [Theme.surface, Theme.surfaceDeep],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing)
+                    }
+                }
+                .frame(height: 230)
+                .clipped()
+                LinearGradient(colors: [.clear, Color.black.opacity(0.85)],
+                               startPoint: .center, endPoint: .bottom)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(channel.group.uppercased())
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Theme.accent)
+                    Text(channel.name)
+                        .font(.title2.bold())
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
+                    HStack(spacing: 10) {
+                        Button { openRoute(.player(channel)) } label: {
+                            Label("Vizionează acum", systemImage: "play.fill")
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 18).padding(.vertical, 11)
+                                .background(Capsule().fill(Color(red: 0.05, green: 0.45, blue: 0.95)))
+                        }.buttonStyle(.plain)
+                        Button { app.toggleFavorite(channel) } label: {
+                            Image(systemName: app.isFavorite(channel) ? "heart.fill" : "plus")
+                                .foregroundStyle(.white)
+                                .frame(width: 42, height: 42)
+                                .background(Circle().fill(Color.black.opacity(0.45)))
+                                .overlay(Circle().stroke(Theme.silverBorder, lineWidth: 1))
+                        }.buttonStyle(.plain)
+                        .accessibilityLabel("Favorite")
+                    }
+                }
+                .padding(16)
+            }
+            .frame(height: 230)
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(Theme.silverBorder, lineWidth: 1))
+        } else {
+            hero
+        }
+    }
+
+    private func sectionHeader(_ title: String) -> some View {
+        HStack {
+            Text(title).font(.title3.bold()).foregroundStyle(Theme.textPrimary)
+            Spacer()
+            Button("Vezi tot ›") { goToCatalog() }
+                .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
+        }
+    }
+
+    private var liveSection: some View {
+        let items = Array(app.channels.filter { $0.section == .live }.prefix(15))
+        return VStack(alignment: .leading, spacing: 12) {
+            sectionHeader("Canale Live")
+            if items.isEmpty {
+                Text("Lista este goală deocamdată.").foregroundStyle(Theme.silver)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 12) {
+                        ForEach(items) { channel in
+                            Button { openRoute(.player(channel)) } label: {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    ChannelLogo(channel: channel, size: 72)
+                                    Text(channel.name).font(.caption.weight(.semibold))
+                                        .foregroundStyle(Theme.textPrimary).lineLimit(1)
+                                    Text("● LIVE").font(.caption2.weight(.bold))
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 8).padding(.vertical, 3)
+                                        .background(Capsule().fill(Color.red.opacity(0.75)))
+                                }
+                                .padding(12).frame(width: 112, alignment: .leading)
+                                .background(RoundedRectangle(cornerRadius: 16).fill(Theme.surfaceMuted))
+                                .overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.silverBorder, lineWidth: 1))
+                            }.buttonStyle(.plain)
+                        }
+                    }.padding(.vertical, 2)
+                }
+            }
+        }
+    }
+
+    private var moviesSection: some View {
+        let items = Array(app.channels.filter { $0.section == .movies }.prefix(15))
+        return Group {
+            if !items.isEmpty {
+                VStack(alignment: .leading, spacing: 12) {
+                    sectionHeader("Filme Populare")
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(alignment: .top, spacing: 12) {
+                            ForEach(items) { channel in
+                                Button { openRoute(.player(channel)) } label: {
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        AsyncImage(url: channel.logo.flatMap(URL.init(string:))) { phase in
+                                            if let image = phase.image {
+                                                image.resizable().scaledToFill()
+                                            } else {
+                                                ZStack { Theme.surfaceDeep
+                                                    Image(systemName: "film").foregroundStyle(Theme.silver) }
+                                            }
+                                        }
+                                        .frame(width: 104, height: 150).clipped()
+                                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                                        Text(channel.name).font(.caption.weight(.semibold))
+                                            .foregroundStyle(Theme.textPrimary).lineLimit(2)
+                                            .multilineTextAlignment(.leading)
+                                        Text(channel.group).font(.caption2)
+                                            .foregroundStyle(Theme.silverDim).lineLimit(1)
+                                    }.frame(width: 104, alignment: .leading)
+                                }.buttonStyle(.plain)
+                            }
+                        }.padding(.vertical, 2)
+                    }
+                }
+            }
+        }
+    }
+
+    private var categoriesSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionHeader("Categorii")
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    categoryChip("Toate", "tv", selected: true) { goToCatalog() }
+                    categoryChip("Filme", "film") { openGroupIfExists(["Filme"]) }
+                    categoryChip("Desene", "play.rectangle") { openGroupIfExists(["Desene Animate", "Desene"]) }
+                    categoryChip("Sport", "trophy") { openGroupIfExists(["Sport"]) }
+                    categoryChip("Știri", "globe") { openGroupIfExists(["General", "Știri"]) }
+                    categoryChip("Muzică", "music.note") { openGroupIfExists(["Muzică & Radio", "Muzica"]) }
+                }.padding(.vertical, 2)
+            }
+        }
+    }
+
+    private func openGroupIfExists(_ names: [String]) {
+        if let group = app.groups().first(where: { names.contains($0.name) }) {
+            openRoute(.group(name: group.name, section: nil))
+        } else { goToCatalog() }
+    }
+
+    private func categoryChip(_ title: String, _ icon: String, selected: Bool = false,
+                              action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(selected ? .white : Theme.silver)
+                .padding(.horizontal, 16).padding(.vertical, 10)
+                .background(Capsule().fill(selected
+                    ? Color(red: 0.05, green: 0.45, blue: 0.95) : Theme.surfaceMuted))
+                .overlay(Capsule().stroke(Theme.silverBorder, lineWidth: 1))
+        }.buttonStyle(.plain)
     }
 
     /// Pastilă lată „Lista: Lista din panou”, fără URL brut. Meniul are
