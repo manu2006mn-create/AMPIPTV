@@ -22,7 +22,8 @@ struct FavoritesView: View {
                                Task { await app.refreshFromServer() }
                            },
                            onSettings: { openRoute(.settings) },
-                           onAccount: openAccount)
+                           onAccount: openAccount,
+                           onSearch: { openRoute(.search) })
                     ScreenTitle(title: "Favorite")
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Canale (\(favorites.count))")
@@ -41,7 +42,7 @@ struct FavoritesView: View {
                                 .font(.title3.bold())
                                 .foregroundStyle(Theme.textPrimary)
                                 .multilineTextAlignment(.center)
-                            Text("Apasă steaua de lângă un canal ca să-l găsești aici, la îndemână.")
+                            Text("Apasă inima de lângă un canal ca să-l găsești aici, la îndemână.")
                                 .font(.subheadline)
                                 .foregroundStyle(Theme.silver)
                                 .multilineTextAlignment(.center)
@@ -91,7 +92,7 @@ struct FavoritesEmptyIllustration: View {
                     RoundedRectangle(cornerRadius: 24, style: .continuous)
                         .stroke(Theme.silverBorder, lineWidth: 1))
                 .shadow(color: Theme.accent.opacity(0.35), radius: 16, y: 6)
-            Image(systemName: "star.fill")
+            Image(systemName: "heart.fill")
                 .font(.system(size: 62, weight: .bold))
                 .foregroundStyle(Color.white)
         }

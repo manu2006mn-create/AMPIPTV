@@ -4,6 +4,17 @@ import MediaPlayer
 import SwiftUI
 import UIKit
 
+/// Decizia de redare în fundal se ia după intenția utilizatorului
+/// (`wantsPlay`), nu după `isPlaying`: la blocarea ecranului iOS pune
+/// AVPlayer pe pauză înaintea fallback-ului vechi, `isPlaying` devenea
+/// false și muzica nu mai repornea niciodată.
+enum BackgroundPlaybackPolicy {
+    static func shouldKeepAudio(wantsPlay: Bool, hasChannel: Bool,
+                                isPictureInPictureActive: Bool) -> Bool {
+        wantsPlay && hasChannel && !isPictureInPictureActive
+    }
+}
+
 extension Notification.Name {
     /// PiP cere revenirea în interfața aplicației (butonul de extindere
     /// din fereastra plutitoare): MainTabView redeschide ecranul canalului.
@@ -22,6 +33,15 @@ final class PlaybackController: NSObject, ObservableObject {
     @Published private(set) var channel: Channel?
     @Published private(set) var player: AVPlayer?
     @Published private(set) var isPlaying = false
+    /// Intenția utilizatorului: true cât timp nu a apăsat pauză/stop,
+    /// chiar dacă iOS a pus temporar playerul pe pauză la blocare.
+    @Published private(set) var wantsPlay = false
+    @Published private(set) var isBackgroundAudioActive = false
+    /// Timer de somn: momentul opririi și secundele rămase (afișate
+    /// în player/mini-player). Funcționează și cu ecranul stins,
+    /// pentru că redarea audio ține aplicația activă în fundal.
+    @Published private(set) var sleepTimerEndDate: Date?
+    @Published private(set) var sleepTimerRemainingSeconds: Int?
     @Published private(set) var isPictureInPictureActive = false
     @Published private(set) var isPictureInPicturePossible = false
     /// Pistele din stream: subtitrări (legible) și audio (audible).
@@ -84,7 +104,6 @@ final class PlaybackController: NSObject, ObservableObject {
     private var playerStatusObservation: NSKeyValueObservation?
     private var itemStatusObservation: NSKeyValueObservation?
     private var itemBufferObservation: NSKeyValueObservation?
-    private var wantsPlay = false
     private var playGeneration = 0
     private var automaticRetryCount = 0
     /// Finaluri suspect de rapide consecutive la canalul virtual curent.
@@ -106,6 +125,7 @@ final class PlaybackController: NSObject, ObservableObject {
     private var loadingTimeoutTask: Task<Void, Never>?
     private var notificationTokens: [NSObjectProtocol] = []
     private var backgroundFallbackTask: Task<Void, Never>?
+    private var sleepTimerTask: Task<Void, Never>?
     /// În fundal fără PiP, straturile video se detașează de player ca
     /// iOS să nu pună pauză: sunetul continuă, imaginea revine în față.
     private var detachedForBackground = false
@@ -175,6 +195,7 @@ final class PlaybackController: NSObject, ObservableObject {
                 ? nil
                 : ["AVURLAssetHTTPHeaderFieldsKey": headers])
         let item = AVPlayerItem(asset: asset)
+        item.canUseNetworkResourcesForLiveStreamingWhilePaused = true
         // Pornire mai rapidă (1.2.7): buffer înainte mic la live (2s,
         // înainte 8s pentru tot), 5s la filme/VOD pentru stabilitate.
         // Pornirea imediată (playImmediately în resume()) rămâne.
@@ -241,15 +262,58 @@ final class PlaybackController: NSObject, ObservableObject {
         configureAudioSession(activate: true)
         wantsPlay = true
         isPlaying = true
+        if UIApplication.shared.applicationState != .active,
+           !isPictureInPictureActive {
+            isBackgroundAudioActive = true
+        }
         player.playImmediately(atRate: 1)
         updateNowPlaying()
     }
 
     func pause() {
         wantsPlay = false
+        isBackgroundAudioActive = false
         player?.pause()
         isPlaying = false
         updateNowPlaying()
+    }
+
+    /// Pornește/oprește timerul de somn (15/30/60 de minute sau nil
+    /// pentru anulare). La expirare pune pauză completă, inclusiv cu
+    /// ecranul stins.
+    func setSleepTimer(minutes: Int?) {
+        sleepTimerTask?.cancel()
+        sleepTimerTask = nil
+        guard let minutes, minutes > 0 else {
+            sleepTimerEndDate = nil
+            sleepTimerRemainingSeconds = nil
+            return
+        }
+        let end = Date().addingTimeInterval(Double(minutes) * 60)
+        sleepTimerEndDate = end
+        sleepTimerRemainingSeconds = minutes * 60
+        sleepTimerTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                guard let self, let end = self.sleepTimerEndDate else {
+                    return
+                }
+                let remaining = Int(ceil(end.timeIntervalSinceNow))
+                if remaining <= 0 {
+                    self.sleepTimerEndDate = nil
+                    self.sleepTimerRemainingSeconds = nil
+                    self.sleepTimerTask = nil
+                    self.pause()
+                    return
+                }
+                self.sleepTimerRemainingSeconds = remaining
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+        }
+    }
+
+    var sleepTimerLabel: String? {
+        guard let seconds = sleepTimerRemainingSeconds else { return nil }
+        return String(format: "%d:%02d", seconds / 60, seconds % 60)
     }
 
     /// Reîncercare manuală din ecranul de eroare: item proaspăt,
@@ -368,6 +432,7 @@ final class PlaybackController: NSObject, ObservableObject {
     }
 
     func stop() {
+        setSleepTimer(minutes: nil)
         backgroundFallbackTask?.cancel()
         backgroundFallbackTask = nil
         if pipController?.isPictureInPictureActive == true {
@@ -412,6 +477,7 @@ final class PlaybackController: NSObject, ObservableObject {
         artworkImage = nil
         artworkChannelKey = nil
         detachedForBackground = false
+        isBackgroundAudioActive = false
         for entry in layers { entry.layer?.player = nil }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         MPNowPlayingInfoCenter.default().playbackState = .stopped
@@ -826,17 +892,53 @@ final class PlaybackController: NSObject, ObservableObject {
 
     private func attachLayers() {
         detachedForBackground = false
+        isBackgroundAudioActive = false
         for entry in layers { entry.layer?.player = player }
     }
 
-    /// Fundal fără PiP: detașăm imaginea, sunetul continuă.
+    /// Fundal fără PiP (inclusiv ecran blocat): detașăm imaginea ca
+    /// iOS să nu mai țină playerul pe pauză pentru stratul video,
+    /// reactivăm sesiunea audio și reluăm după intenție (`wantsPlay`),
+    /// nu după `isPlaying`, pe care sistemul îl poate fi stins deja.
     private func detachLayersForBackgroundAudio() {
         guard player != nil else { return }
         detachedForBackground = true
         for entry in layers { entry.layer?.player = nil }
-        if isPlaying {
+        if BackgroundPlaybackPolicy.shouldKeepAudio(
+            wantsPlay: wantsPlay, hasChannel: channel != nil,
+            isPictureInPictureActive: isPictureInPictureActive) {
             configureAudioSession(activate: true)
-            player?.play()
+            isBackgroundAudioActive = true
+            isPlaying = true
+            player?.playImmediately(atRate: 1)
+            updateNowPlaying()
+        }
+    }
+
+    /// Trecere spre fundal/blocare: păstrăm intenția și sesiunea audio
+    /// pregătită. Nu detașăm încă la willResignActive, ca PiP-ul automat
+    /// la ieșirea din aplicație (ecran deblocat) să poată porni.
+    private func appWillResignActive() {
+        guard wantsPlay, channel != nil else { return }
+        configureAudioSession(activate: true)
+        updateNowPlaying()
+    }
+
+    /// Blocarea ecranului: datele protejate devin indisponibile.
+    /// Detașăm imediat imaginea și reluăm sunetul, inclusiv dacă PiP
+    /// era deschis și sistemul urmează să-l oprească.
+    private func protectedDataWillBecomeUnavailable() {
+        guard wantsPlay, channel != nil else { return }
+        backgroundFallbackTask?.cancel()
+        backgroundFallbackTask = nil
+        if isPictureInPictureActive {
+            // PiP se va opri la blocare; didStop reia sunetul. Pregătim
+            // sesiunea acum, ca tranziția să nu piardă redarea.
+            configureAudioSession(activate: true)
+            isBackgroundAudioActive = true
+            updateNowPlaying()
+        } else {
+            detachLayersForBackgroundAudio()
         }
     }
 
@@ -993,6 +1095,8 @@ final class PlaybackController: NSObject, ObservableObject {
             virtualQuickEndCount = 0
             isLoadingStream = false
             isPlaying = false
+            wantsPlay = false
+            isBackgroundAudioActive = false
             playbackErrorMessage =
                 "Canalul nu a trecut la episodul următor. " +
                 "Verifică internetul și apasă Reîncearcă."
@@ -1029,6 +1133,13 @@ final class PlaybackController: NSObject, ObservableObject {
                     self.isPlaying = playing
                     self.updateNowPlaying()
                 }
+                // iOS a pus pauză la blocare, dar utilizatorul nu a
+                // cerut pauză: trecem pe sunet în fundal și reluăm.
+                if !playing, self.wantsPlay,
+                   UIApplication.shared.applicationState == .background,
+                   !self.isPictureInPictureActive {
+                    self.detachLayersForBackgroundAudio()
+                }
             }
         }
     }
@@ -1056,9 +1167,21 @@ final class PlaybackController: NSObject, ObservableObject {
             object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
-                self.configureAudioSession(activate: self.isPlaying)
-                if self.isPlaying { self.player?.play() }
+                self.configureAudioSession(activate: self.wantsPlay)
+                if self.wantsPlay { self.player?.playImmediately(atRate: 1) }
                 self.updateNowPlaying()
+            }
+        })
+        notificationTokens.append(center.addObserver(
+            forName: UIApplication.willResignActiveNotification,
+            object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.appWillResignActive() }
+        })
+        notificationTokens.append(center.addObserver(
+            forName: UIApplication.protectedDataWillBecomeUnavailableNotification,
+            object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.protectedDataWillBecomeUnavailable()
             }
         })
         notificationTokens.append(center.addObserver(
@@ -1116,7 +1239,7 @@ final class PlaybackController: NSObject, ObservableObject {
         switch type {
         case .began:
             // Apel telefonic & co.: sistemul pune pauză, reținem starea.
-            wasPlayingBeforeInterruption = isPlaying
+            wasPlayingBeforeInterruption = wantsPlay || isPlaying
             isPlaying = false
             updateNowPlaying()
         case .ended:
@@ -1132,18 +1255,24 @@ final class PlaybackController: NSObject, ObservableObject {
     }
 
     private func appDidEnterBackground() {
-        guard channel != nil, isPlaying else { return }
-        // PiP automat pornește singur dacă e posibil. Dacă după o
-        // secundă nu rulează (PiP oprit din Setările iOS sau strat
-        // nevizibil, ex. mini-player fără video), trecem pe sunet în
-        // fundal: detașăm imaginea și reluăm redarea audio.
+        guard wantsPlay, channel != nil else { return }
+        configureAudioSession(activate: true)
+        // Lăsăm o fereastră scurtă PiP-ului automat (ieșire din
+        // aplicație cu ecranul deblocat). Dacă PiP nu rulează —
+        // inclusiv blocare de ecran, unde sistemul a pus deja pauză
+        // și isPlaying e false — detașăm imaginea și reluăm sunetul
+        // după wantsPlay.
         backgroundFallbackTask?.cancel()
         backgroundFallbackTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            try? await Task.sleep(nanoseconds: 350_000_000)
             guard let self, !Task.isCancelled,
                   UIApplication.shared.applicationState == .background,
-                  self.isPlaying,
-                  !self.isPictureInPictureActive else { return }
+                  BackgroundPlaybackPolicy.shouldKeepAudio(
+                    wantsPlay: self.wantsPlay,
+                    hasChannel: self.channel != nil,
+                    isPictureInPictureActive:
+                        self.isPictureInPictureActive)
+            else { return }
             self.detachLayersForBackgroundAudio()
             self.updateNowPlaying()
         }
@@ -1195,7 +1324,7 @@ final class PlaybackController: NSObject, ObservableObject {
             MPMediaItemPropertyTitle: channel.name,
             MPMediaItemPropertyArtist: nowPlayingProgramme ?? channel.group,
             MPMediaItemPropertyAlbumTitle: "AMPIPTV",
-            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyPlaybackRate: (isPlaying || (wantsPlay && isBackgroundAudioActive)) ? 1.0 : 0.0,
             MPNowPlayingInfoPropertyIsLiveStream: channel.section == .live,
         ]
         if let artworkImage {
@@ -1205,7 +1334,8 @@ final class PlaybackController: NSObject, ObservableObject {
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         MPNowPlayingInfoCenter.default().playbackState =
-            isPlaying ? .playing : .paused
+            (isPlaying || (wantsPlay && isBackgroundAudioActive))
+                ? .playing : .paused
     }
 
     private func loadArtwork(for channel: Channel) {
@@ -1258,7 +1388,7 @@ extension PlaybackController: AVPictureInPictureControllerDelegate {
             self.isPictureInPictureActive = false
             // PiP nu a pornit, dar sunetul trebuie să continue în fundal.
             if UIApplication.shared.applicationState == .background,
-               self.isPlaying {
+               self.wantsPlay {
                 self.detachLayersForBackgroundAudio()
             }
             self.updateNowPlaying()
@@ -1270,8 +1400,9 @@ extension PlaybackController: AVPictureInPictureControllerDelegate {
         Task { @MainActor in
             self.isPictureInPictureActive = false
             if UIApplication.shared.applicationState == .background {
-                // Ecran stins cu PiP deschis: rămâne sunetul.
-                if self.isPlaying { self.detachLayersForBackgroundAudio() }
+                // Ecran stins cu PiP deschis: rămâne sunetul, chiar
+                // dacă sistemul a stins deja isPlaying.
+                if self.wantsPlay { self.detachLayersForBackgroundAudio() }
             } else {
                 self.attachLayers()
                 self.refreshPictureInPicture()
@@ -1431,6 +1562,28 @@ struct VolumeControlView: View {
     }
 }
 
+/// Bare animate de egalizator pentru modul muzică.
+struct EqualizerBarsView: View {
+    let isPlaying: Bool
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 0.12)) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            HStack(alignment: .bottom, spacing: 5) {
+                ForEach(0..<7, id: \.self) { index in
+                    let phase = sin(t * 5 + Double(index) * 0.9)
+                    let height = isPlaying
+                        ? 14 + 22 * abs(phase) : 10.0
+                    Capsule()
+                        .fill(Theme.accentGradient)
+                        .frame(width: 6, height: CGFloat(height))
+                }
+            }
+            .frame(height: 40, alignment: .bottom)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 struct PlayerView: View {
     @EnvironmentObject var app: AppState
     @Environment(\.dismiss) private var dismiss
@@ -1447,7 +1600,13 @@ struct PlayerView: View {
     @State private var showSubtitlePicker = false
     @State private var showAudioPicker = false
     @State private var showSubtitleSync = false
+    @State private var showSleepPicker = false
     @State private var isFullscreen = false
+    @State private var gestureLabel: String?
+    @State private var gestureValue: Double = 0
+    @State private var gestureStartVolume: Float?
+    @State private var gestureStartBrightness: CGFloat?
+    @State private var gestureHideTask: Task<Void, Never>?
     /// Ziua aleasă în secțiunea Program (0 = azi).
     @State private var selectedDayOffset = 0
 
@@ -1458,6 +1617,15 @@ struct PlayerView: View {
     }
 
     private var isLive: Bool { channel.section == .live }
+
+    /// Mod muzică: grup/nume de muzică sau radio.
+    private var isMusicChannel: Bool {
+        let text = (channel.group + " " + channel.name)
+            .folding(options: .diacriticInsensitive, locale: .current)
+            .lowercased()
+        return text.contains("muzic") || text.contains("music")
+            || text.contains("radio")
+    }
 
     /// Playerul redă chiar canalul afișat (nu altul, din mini-player).
     private var isCurrentPlayback: Bool {
@@ -1474,22 +1642,23 @@ struct PlayerView: View {
             AppBackground()
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    playerTopBar
                     videoArea
-
-                    VStack(alignment: .leading, spacing: 16) {
-                        groupChip
-                        channelHeader
-                        programmeLine
-                        actionBar
-                        VolumeControlView(playback: playback)
-                        // Filmele din catalog nu au ghid TV: fără
-                        // secțiune Program/„Program indisponibil”.
-                        if isLive {
-                            programSection
-                        }
+                    channelHeader
+                    bigPlayButton
+                    progressBlock
+                    mainControls
+                    screenOffIndicator
+                    if playback.sleepTimerLabel != nil {
+                        sleepTimerRow
                     }
-                    .padding(.horizontal, 16)
+                    VolumeControlView(playback: playback)
+                    if isLive {
+                        programSection
+                    }
                 }
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
                 .padding(.bottom, 120)
             }
         }
@@ -1548,6 +1717,20 @@ struct PlayerView: View {
                  ? "Alege pista audio."
                  : "Nu există piste audio alternative pentru acest canal.")
         }
+        .confirmationDialog("Timer de somn", isPresented: $showSleepPicker,
+                            titleVisibility: .visible) {
+            Button("15 minute") { playback.setSleepTimer(minutes: 15) }
+            Button("30 de minute") { playback.setSleepTimer(minutes: 30) }
+            Button("60 de minute") { playback.setSleepTimer(minutes: 60) }
+            if playback.sleepTimerLabel != nil {
+                Button("Anulează timerul", role: .destructive) {
+                    playback.setSleepTimer(minutes: nil)
+                }
+            }
+            Button("Închide", role: .cancel) {}
+        } message: {
+            Text("Redarea se oprește singură, chiar și cu ecranul stins.")
+        }
         .sheet(isPresented: $showSubtitleSync) {
             SubtitleSyncSheet(playback: playback)
         }
@@ -1560,115 +1743,236 @@ struct PlayerView: View {
         return "▶ \(current.title) · \(EpgTime.format(current.start))–\(EpgTime.format(current.stop))"
     }
 
-    // MARK: - Sub video: grup, nume, program, acțiuni
+    // MARK: - Player minimal din mockup
 
-    private var groupChip: some View {
-        Text(channel.group)
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(Theme.silver)
-            .lineLimit(1)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(Capsule().fill(Theme.surface))
-            .overlay(Capsule().stroke(Theme.silverBorder, lineWidth: 1))
+    private var playerTopBar: some View {
+        HStack {
+            Button { dismiss() } label: {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(Theme.silver)
+                    .frame(width: 42, height: 42)
+                    .background(Circle().fill(Theme.pill))
+                    .overlay(Circle().stroke(Theme.silverBorder, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Minimizează, înapoi la listă")
+            Spacer()
+            Menu {
+                Button {
+                    showSleepPicker = true
+                } label: {
+                    Label(playback.sleepTimerLabel.map {
+                        "Timer de somn (\($0))"
+                    } ?? "Timer de somn", systemImage: "moon.zzz.fill")
+                }
+                Button {
+                    Task {
+                        await playback.refreshTracks()
+                        showAudioPicker = true
+                    }
+                } label: {
+                    Label("Pistă audio", systemImage: "speaker.wave.2")
+                }
+                if playback.hasExternalSubtitle {
+                    Button { showSubtitleSync = true } label: {
+                        Label("Sincronizare traducere",
+                              systemImage: "timer")
+                    }
+                }
+                Button { enterFullscreen() } label: {
+                    Label("Ecran complet",
+                          systemImage: "arrow.up.left.and.arrow.down.right")
+                }
+                if isLive {
+                    Button { switchChannel(offset: -1) } label: {
+                        Label("Canalul anterior",
+                              systemImage: "backward.end.fill")
+                    }
+                    Button { switchChannel(offset: 1) } label: {
+                        Label("Canalul următor",
+                              systemImage: "forward.end.fill")
+                    }
+                } else {
+                    Button { playback.seek(by: -10) } label: {
+                        Label("Înapoi 10 secunde",
+                              systemImage: "gobackward.10")
+                    }
+                    Button { playback.seek(by: 10) } label: {
+                        Label("Înainte 10 secunde",
+                              systemImage: "goforward.10")
+                    }
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundStyle(Theme.silver)
+                    .frame(width: 42, height: 42)
+                    .background(Circle().fill(Theme.pill))
+                    .overlay(Circle().stroke(Theme.silverBorder, lineWidth: 1))
+            }
+            .accessibilityLabel("Mai multe opțiuni")
+        }
     }
 
     private var channelHeader: some View {
         HStack(spacing: 14) {
-            ChannelLogo(channel: channel, size: 56)
-            Text(channel.name)
-                .font(.title2.bold())
-                .foregroundStyle(Theme.textPrimary)
-                .lineLimit(2)
-            Spacer(minLength: 0)
-        }
-    }
-
-    private var programmeLine: some View {
-        Group {
-            if let programme = currentProgramme {
-                Text("\(EpgTime.format(programme.start))  \(programme.title)")
+            ChannelLogo(channel: channel, size: 56, circular: true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(channel.name)
+                    .font(.title2.bold())
+                    .foregroundStyle(Theme.textPrimary)
+                    .lineLimit(2)
+                Text(headerSubtitle)
+                    .font(.subheadline)
                     .foregroundStyle(Theme.silver)
-            } else if isLive {
-                Text("Program indisponibil")
-                    .foregroundStyle(Theme.silverDim)
-            } else {
-                Text(channel.section.title)
-                    .foregroundStyle(Theme.silverDim)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            if isMusicChannel {
+                EqualizerBarsView(isPlaying: playback.isPlaying)
+                    .frame(width: 72)
             }
         }
-        .font(.subheadline)
-        .lineLimit(2)
     }
 
-    /// Bară de acțiuni rotunjită închisă: favorite, subtitrări, audio.
-    /// Fără lacăt, fără cast fals; fiecare buton deschide meniul real.
-    private var actionBar: some View {
-        HStack(spacing: 0) {
-            actionButton(
-                icon: app.isFavorite(channel) ? "star.fill" : "star",
+    private var headerSubtitle: String {
+        if isMusicChannel {
+            return currentProgramme.map { "\($0.title) · Live" }
+                ?? "Muzică · Live"
+        }
+        if let programme = currentProgramme {
+            return programme.title
+        }
+        return isLive ? "\(channel.group) · Live" : channel.section.title
+    }
+
+    private var bigPlayButton: some View {
+        HStack {
+            Spacer()
+            Button {
+                if isCurrentPlayback {
+                    playback.togglePlayPause()
+                } else {
+                    app.play(channel)
+                }
+                showOverlayTemporarily()
+            } label: {
+                Image(systemName: playback.isPlaying && isCurrentPlayback
+                      ? "pause.fill" : "play.fill")
+                    .font(.system(size: 34, weight: .bold))
+                    .foregroundStyle(.white)
+                    .offset(x: playback.isPlaying && isCurrentPlayback ? 0 : 3)
+                    .frame(width: 88, height: 88)
+                    .background(Circle().fill(
+                        Color(red: 0.05, green: 0.45, blue: 0.95)))
+                    .overlay(Circle().stroke(Theme.silver.opacity(0.7),
+                                             lineWidth: 1.5))
+                    .shadow(color: Theme.accent.opacity(0.55),
+                            radius: 18, y: 4)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(playback.isPlaying ? "Pauză" : "Redă")
+            Spacer()
+        }
+    }
+
+    private var progressBlock: some View {
+        VStack(spacing: 6) {
+            progressArea
+            if let programme = currentProgramme {
+                HStack {
+                    Text(programme.title)
+                        .font(.caption)
+                        .foregroundStyle(Theme.silverDim)
+                        .lineLimit(1)
+                    Spacer()
+                    Text(EpgRemaining.label(stop: programme.stop))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Theme.accent)
+                }
+            }
+        }
+    }
+
+    /// Cele trei controale principale din mockup.
+    private var mainControls: some View {
+        HStack(alignment: .top, spacing: 0) {
+            mainControl(
+                icon: app.isFavorite(channel) ? "heart.fill" : "heart",
                 label: "Favorite",
                 tint: app.isFavorite(channel) ? Theme.accent : Theme.silver) {
                 app.toggleFavorite(channel)
             }
-            actionDivider
-            actionButton(icon: "captions.bubble.fill", label: "CC Subtitrări",
-                         tint: Theme.silver) {
+            mainControl(icon: "captions.bubble", label: "Subtitrări",
+                        tint: Theme.silver) {
                 Task {
                     await playback.refreshTracks()
                     showSubtitlePicker = true
                 }
             }
-            actionDivider
-            actionButton(icon: "speaker.wave.2", label: "Audio",
-                         tint: Theme.silver) {
-                Task {
-                    await playback.refreshTracks()
-                    showAudioPicker = true
-                }
-            }
-            if playback.hasExternalSubtitle {
-                actionDivider
-                actionButton(icon: "timer", label: "Sincronizare",
-                             tint: Theme.silver,
-                             accessibilityLabel: "Sincronizare traducere") {
-                    showSubtitleSync = true
-                }
+            mainControl(icon: "pip.enter", label: "Picture-in-Picture",
+                        tint: playback.isPictureInPicturePossible
+                            ? Theme.silver : Theme.silverDim) {
+                playback.startPictureInPicture()
             }
         }
-        .padding(.vertical, 6)
-        .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(Theme.pill))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(Theme.silverBorder, lineWidth: 1))
     }
 
-    private var actionDivider: some View {
-        Rectangle()
-            .fill(Theme.hairline)
-            .frame(width: 0.5, height: 30)
-    }
-
-    private func actionButton(icon: String, label: String, tint: Color,
-                              accessibilityLabel: String? = nil,
-                              action: @escaping () -> Void) -> some View {
+    private func mainControl(icon: String, label: String, tint: Color,
+                             action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(spacing: 4) {
+            VStack(spacing: 7) {
                 Image(systemName: icon)
                     .font(.title3)
                     .foregroundStyle(tint)
+                    .frame(width: 58, height: 58)
+                    .background(Circle().fill(Theme.pill))
+                    .overlay(Circle().stroke(Theme.silverBorder, lineWidth: 1))
                 Text(label)
                     .font(.caption)
                     .foregroundStyle(Theme.silver)
+                    .multilineTextAlignment(.center)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 6)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(accessibilityLabel ?? label)
+        .accessibilityLabel(label)
+    }
+
+    private var screenOffIndicator: some View {
+        HStack {
+            Spacer()
+            Label("Ecran stins: muzica continuă",
+                  systemImage: "moon.fill")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Theme.silver)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .background(Capsule().fill(Theme.surfaceMuted))
+                .overlay(Capsule().stroke(Theme.silverBorder, lineWidth: 1))
+            Spacer()
+        }
+    }
+
+    private var sleepTimerRow: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "moon.zzz.fill")
+                .foregroundStyle(Theme.accent)
+            Text("Timer de somn: se oprește în \(playback.sleepTimerLabel ?? "")")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Theme.textPrimary)
+            Spacer()
+            Button("Anulează") { playback.setSleepTimer(minutes: nil) }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Theme.accent)
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .fill(Theme.surfaceMuted))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .stroke(Theme.silverBorder, lineWidth: 1))
     }
 
     // MARK: - Video + controale suprapuse
@@ -1679,7 +1983,11 @@ struct PlayerView: View {
             Rectangle().fill(Color.black)
             if let player = playback.player, isCurrentPlayback {
                 PlayerLayerView(player: player, playback: playback)
-            } else if playback.channel == nil {
+                    .opacity(isMusicChannel ? 0.03 : 1)
+            }
+            if isMusicChannel, isCurrentPlayback {
+                musicArtwork
+            } else if playback.channel == nil && !isCurrentPlayback {
                 // Redare oprită (sau URL invalid): buton de repornire,
                 // nu spinner infinit.
                 VStack(spacing: 14) {
@@ -1697,7 +2005,7 @@ struct PlayerView: View {
                         .font(.subheadline)
                         .foregroundStyle(Theme.silver)
                 }
-            } else {
+            } else if !isCurrentPlayback {
                 VStack(spacing: 14) {
                     ProgressView()
                         .controlSize(.large)
@@ -1712,6 +2020,38 @@ struct PlayerView: View {
             }
         }
         .aspectRatio(16 / 9, contentMode: .fit)
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
+            .stroke(Theme.silverBorder, lineWidth: 1))
+        .overlay(alignment: .topLeading) {
+            if isLive {
+                Text("● LIVE")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(Color.red.opacity(0.8)))
+                    .padding(12)
+                    .allowsHitTesting(false)
+            }
+        }
+        .overlay(alignment: .top) {
+            if let gestureLabel {
+                VStack(spacing: 6) {
+                    Text(gestureLabel)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.white)
+                    ThinProgressBar(value: gestureValue, height: 4)
+                        .frame(width: 120)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(Capsule().fill(Color.black.opacity(0.65)))
+                .padding(.top, 12)
+                .allowsHitTesting(false)
+                .transition(.opacity)
+            }
+        }
         .overlay(alignment: .bottom) {
             if let subtitleText = playback.currentSubtitleText,
                isCurrentPlayback {
@@ -1723,12 +2063,22 @@ struct PlayerView: View {
             // Strat de atingere DOAR în fundal: gestul de pe tot
             // containerul concura cu butoanele și le făcea greu de
             // apăsat. Butoanele din overlay sunt deasupra lui.
-            Color.clear
-                .contentShape(Rectangle())
-                .gesture(
-                    TapGesture(count: 2).onEnded { enterFullscreen() }
-                        .exclusively(before: TapGesture(count: 1)
-                            .onEnded { showOverlayTemporarily() }))
+            GeometryReader { geometry in
+                Color.clear
+                    .contentShape(Rectangle())
+                    .gesture(
+                        TapGesture(count: 2).onEnded { enterFullscreen() }
+                            .exclusively(before: TapGesture(count: 1)
+                                .onEnded { showOverlayTemporarily() }))
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 24)
+                            .onChanged { value in
+                                handleVerticalSwipe(
+                                    value, width: geometry.size.width,
+                                    height: geometry.size.height)
+                            }
+                            .onEnded { _ in endVerticalSwipe() })
+            }
         }
         .overlay {
             if isCurrentPlayback, playback.isLoadingStream,
@@ -1801,97 +2151,108 @@ struct PlayerView: View {
         }
     }
 
+    /// Mod muzică: logo/artwork mare + bare animate, peste stratul
+    /// video păstrat pentru PiP/fundal.
+    private var musicArtwork: some View {
+        ZStack {
+            LinearGradient(colors: [Theme.surface, Theme.background],
+                           startPoint: .topLeading,
+                           endPoint: .bottomTrailing)
+            VStack(spacing: 14) {
+                ChannelLogo(channel: channel, size: 104, circular: true)
+                EqualizerBarsView(isPlaying: playback.isPlaying)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    /// Gesturi simple: swipe vertical în stânga = luminozitate,
+    /// în dreapta = volum. Nu atinge tap/dublu-tap/seek/PiP.
+    private func handleVerticalSwipe(_ value: DragGesture.Value,
+                                     width: CGFloat, height: CGFloat) {
+        guard height > 0,
+              abs(value.translation.height)
+                > abs(value.translation.width) else { return }
+        let delta = Double(-value.translation.height / height)
+        if value.startLocation.x < width / 2 {
+            if gestureStartBrightness == nil {
+                gestureStartBrightness = UIScreen.main.brightness
+            }
+            let newValue = min(1, max(0.05,
+                Double(gestureStartBrightness ?? 0.5) + delta))
+            UIScreen.main.brightness = CGFloat(newValue)
+            gestureLabel = "Luminozitate \(Int(newValue * 100))%"
+            gestureValue = newValue
+        } else {
+            if gestureStartVolume == nil {
+                gestureStartVolume = playback.isMuted ? 0 : playback.volume
+            }
+            let newValue = min(1, max(0,
+                Double(gestureStartVolume ?? 1) + delta))
+            playback.setVolume(Float(newValue))
+            gestureLabel = "Volum \(Int(newValue * 100))%"
+            gestureValue = newValue
+        }
+        gestureHideTask?.cancel()
+    }
+
+    private func endVerticalSwipe() {
+        gestureStartVolume = nil
+        gestureStartBrightness = nil
+        gestureHideTask?.cancel()
+        gestureHideTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 900_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.25)) {
+                gestureLabel = nil
+            }
+        }
+    }
+
     /// Controalele suprapuse peste video, toate legate la acțiuni reale.
     private var controlsOverlay: some View {
         ZStack {
             LinearGradient(
-                colors: [Color.black.opacity(0.55), Color.clear,
-                         Color.black.opacity(0.55)],
+                colors: [Color.black.opacity(0.35), Color.clear,
+                         Color.black.opacity(0.45)],
                 startPoint: .top, endPoint: .bottom)
                 .allowsHitTesting(false)
-
             VStack(spacing: 0) {
-                HStack(alignment: .top, spacing: 12) {
-                    // Minimizare: înapoi la listă, mini-playerul continuă.
-                    overlayCircleButton(
-                        "chevron.down",
-                        label: "Minimizează, înapoi la listă") {
-                        dismiss()
-                    }
-                    Spacer(minLength: 0)
-                    if isLive {
-                        liveChip
-                    }
-                }
-
                 Spacer(minLength: 0)
-
-                HStack(spacing: 34) {
+                HStack(spacing: 44) {
                     if isLive {
                         overlayCircleButton(
-                            "backward.end.fill", size: 64,
+                            "backward.end.fill", size: 56,
                             label: "Canalul anterior",
                             enabled: siblingChannels.count > 1) {
                             switchChannel(offset: -1)
                         }
-                    } else {
                         overlayCircleButton(
-                            "gobackward.10", size: 64,
-                            label: "Înapoi 10 secunde") {
-                            playback.seek(by: -10)
-                            showOverlayTemporarily()
-                        }
-                    }
-
-                    Button {
-                        playback.togglePlayPause()
-                        showOverlayTemporarily()
-                    } label: {
-                        Image(systemName: playback.isPlaying
-                              ? "pause.fill" : "play.fill")
-                            .font(.system(size: 30, weight: .bold))
-                            .foregroundStyle(Theme.onAccent)
-                            .offset(x: playback.isPlaying ? 0 : 3)
-                            .frame(width: 92, height: 92)
-                            .background(Circle().fill(Theme.accentGradient))
-                            .overlay(Circle().stroke(Theme.silver, lineWidth: 1.5))
-                            .shadow(color: Theme.accent.opacity(0.65),
-                                    radius: 18, y: 4)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(playback.isPlaying ? "Pauză" : "Redă")
-
-                    if isLive {
-                        overlayCircleButton(
-                            "forward.end.fill", size: 64,
+                            "forward.end.fill", size: 56,
                             label: "Canalul următor",
                             enabled: siblingChannels.count > 1) {
                             switchChannel(offset: 1)
                         }
                     } else {
                         overlayCircleButton(
-                            "goforward.10", size: 64,
+                            "gobackward.10", size: 56,
+                            label: "Înapoi 10 secunde") {
+                            playback.seek(by: -10)
+                            showOverlayTemporarily()
+                        }
+                        overlayCircleButton(
+                            "goforward.10", size: 56,
                             label: "Înainte 10 secunde") {
                             playback.seek(by: 10)
                             showOverlayTemporarily()
                         }
                     }
                 }
-
                 Spacer(minLength: 0)
-
-                HStack(alignment: .center, spacing: 12) {
-                    progressArea
-                        .frame(maxWidth: .infinity)
-                    if playback.isPictureInPicturePossible {
-                        overlayCircleButton(
-                            "pip.enter", size: 52,
-                            label: "Fereastră mică (Picture in Picture)") {
-                            playback.startPictureInPicture()
-                        }
-                    }
+                HStack {
+                    Spacer()
                     overlayCircleButton(
-                        "arrow.up.left.and.arrow.down.right", size: 52,
+                        "arrow.up.left.and.arrow.down.right", size: 46,
                         label: "Ecran complet") {
                         enterFullscreen()
                     }
@@ -2281,6 +2642,10 @@ struct FullscreenPlayerView: View {
     @State private var hideTask: Task<Void, Never>?
     @State private var showSubtitlePicker = false
     @State private var showSubtitleSync = false
+    @State private var gestureLabel: String?
+    @State private var gestureValue: Double = 0
+    @State private var gestureStartVolume: Float?
+    @State private var gestureStartBrightness: CGFloat?
 
     var body: some View {
         ZStack {
@@ -2297,12 +2662,39 @@ struct FullscreenPlayerView: View {
                 }
                 .allowsHitTesting(false)
             }
-            Color.clear
-                .contentShape(Rectangle())
-                .gesture(
-                    TapGesture(count: 2).onEnded { onExit() }
-                        .exclusively(before: TapGesture(count: 1)
-                            .onEnded { showControlsTemporarily() }))
+            GeometryReader { geometry in
+                Color.clear
+                    .contentShape(Rectangle())
+                    .gesture(
+                        TapGesture(count: 2).onEnded { onExit() }
+                            .exclusively(before: TapGesture(count: 1)
+                                .onEnded { showControlsTemporarily() }))
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 24)
+                            .onChanged { value in
+                                handleSwipe(value,
+                                            width: geometry.size.width,
+                                            height: geometry.size.height)
+                            }
+                            .onEnded { _ in
+                                gestureStartVolume = nil
+                                gestureStartBrightness = nil
+                                gestureLabel = nil
+                            })
+            }
+            if let gestureLabel {
+                VStack(spacing: 6) {
+                    Text(gestureLabel)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.white)
+                    ThinProgressBar(value: gestureValue, height: 4)
+                        .frame(width: 140)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(Capsule().fill(Color.black.opacity(0.65)))
+                .allowsHitTesting(false)
+            }
             if playback.isLoadingStream,
                playback.playbackErrorMessage == nil {
                 ProgressView()
@@ -2504,6 +2896,34 @@ struct FullscreenPlayerView: View {
         .accessibilityLabel(label)
     }
 
+    /// Swipe vertical: stânga luminozitate, dreapta volum.
+    private func handleSwipe(_ value: DragGesture.Value,
+                             width: CGFloat, height: CGFloat) {
+        guard height > 0,
+              abs(value.translation.height)
+                > abs(value.translation.width) else { return }
+        let delta = Double(-value.translation.height / height)
+        if value.startLocation.x < width / 2 {
+            if gestureStartBrightness == nil {
+                gestureStartBrightness = UIScreen.main.brightness
+            }
+            let newValue = min(1, max(0.05,
+                Double(gestureStartBrightness ?? 0.5) + delta))
+            UIScreen.main.brightness = CGFloat(newValue)
+            gestureLabel = "Luminozitate \(Int(newValue * 100))%"
+            gestureValue = newValue
+        } else {
+            if gestureStartVolume == nil {
+                gestureStartVolume = playback.isMuted ? 0 : playback.volume
+            }
+            let newValue = min(1, max(0,
+                Double(gestureStartVolume ?? 1) + delta))
+            playback.setVolume(Float(newValue))
+            gestureLabel = "Volum \(Int(newValue * 100))%"
+            gestureValue = newValue
+        }
+    }
+
     private func showControlsTemporarily() {
         hideTask?.cancel()
         withAnimation(.easeInOut(duration: 0.25)) { showControls = true }
@@ -2547,9 +2967,7 @@ struct MiniPlayerView: View {
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(Theme.textPrimary)
                                 .lineLimit(1)
-                            Text(app.nowProgramme(for: channel).map {
-                                    "▶ \($0.title)"
-                                 } ?? channel.group)
+                            Text(miniSubtitle(for: channel))
                                 .font(.caption)
                                 .foregroundStyle(Theme.silverDim)
                                 .lineLimit(1)
@@ -2600,12 +3018,26 @@ struct MiniPlayerView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(Theme.pill))
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .fill(Theme.pill.opacity(0.97)))
             .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
                     .stroke(Theme.silverBorder, lineWidth: 1))
-            .shadow(color: Color.black.opacity(0.35), radius: 12, y: 4)
+            .shadow(color: Color.black.opacity(0.5), radius: 16, y: 6)
         }
+    }
+
+    private func miniSubtitle(for channel: Channel) -> String {
+        var parts: [String] = []
+        if let programme = app.nowProgramme(for: channel) {
+            parts.append(programme.title)
+            parts.append(EpgRemaining.label(stop: programme.stop))
+        } else {
+            parts.append(channel.group)
+        }
+        if let label = playback.sleepTimerLabel {
+            parts.append("🌙 \(label)")
+        }
+        return parts.joined(separator: " · ")
     }
 }

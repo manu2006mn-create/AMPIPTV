@@ -10,28 +10,28 @@ enum Route: Hashable {
     case mostWatched
     case guide
     case settings
+    case search
 }
 
-/// Bara de jos, ca în poze: exact Acasă, Catalog, + mare central,
-/// Favorite, Căutare.
+/// Bara de jos din mockupul aprobat: exact 4 taburi — Acasă, Canale,
+/// Filme, Favorite. Căutarea e pictograma din antet, Setări/contul
+/// sunt tot în antet (rotiță + profil), deci nimic nu se pierde.
 enum AppTab: String, CaseIterable {
-    case home, catalog, favorites, search
-
+    case home, channels, movies, favorites
     var title: String {
         switch self {
         case .home: return "Acasă"
-        case .catalog: return "Catalog"
+        case .channels: return "Canale"
+        case .movies: return "Filme"
         case .favorites: return "Favorite"
-        case .search: return "Căutare"
         }
     }
-
     var systemImage: String {
         switch self {
         case .home: return "house.fill"
-        case .catalog: return "square.grid.2x2.fill"
-        case .favorites: return "star.fill"
-        case .search: return "magnifyingglass"
+        case .channels: return "tv.fill"
+        case .movies: return "film.fill"
+        case .favorites: return "heart.fill"
         }
     }
 }
@@ -261,9 +261,9 @@ struct MainTabView: View {
     /// (împingerea în timpul foii deschise intră în conflict cu ea).
     @State private var pendingRoute: Route?
     @State private var homePath: [Route] = []
-    @State private var catalogPath: [Route] = []
+    @State private var channelsPath: [Route] = []
+    @State private var moviesPath: [Route] = []
     @State private var favoritesPath: [Route] = []
-    @State private var searchPath: [Route] = []
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -272,33 +272,34 @@ struct MainTabView: View {
             ZStack {
                 tabStack(path: $homePath) {
                     HomeView(openRoute: { homePath.append($0) },
-                             goToCatalog: { selectedTab = .catalog },
+                             goToChannels: { selectedTab = .channels },
+                             goToMovies: { selectedTab = .movies },
                              openAccount: { showAccountSheet = true })
                 }
                 .opacity(selectedTab == .home ? 1 : 0)
                 .allowsHitTesting(selectedTab == .home)
-
-                tabStack(path: $catalogPath) {
-                    CatalogView(openRoute: { catalogPath.append($0) },
+                tabStack(path: $channelsPath) {
+                    CatalogView(title: "Canale", allowedSections: [.live],
+                                openRoute: { channelsPath.append($0) },
                                 openAccount: { showAccountSheet = true })
                 }
-                .opacity(selectedTab == .catalog ? 1 : 0)
-                .allowsHitTesting(selectedTab == .catalog)
-
+                .opacity(selectedTab == .channels ? 1 : 0)
+                .allowsHitTesting(selectedTab == .channels)
+                tabStack(path: $moviesPath) {
+                    CatalogView(title: "Filme",
+                                allowedSections: [.movies, .series],
+                                openRoute: { moviesPath.append($0) },
+                                openAccount: { showAccountSheet = true })
+                }
+                .opacity(selectedTab == .movies ? 1 : 0)
+                .allowsHitTesting(selectedTab == .movies)
                 tabStack(path: $favoritesPath) {
                     FavoritesView(openRoute: { favoritesPath.append($0) },
-                                  goToCatalog: { selectedTab = .catalog },
+                                  goToCatalog: { selectedTab = .channels },
                                   openAccount: { showAccountSheet = true })
                 }
                 .opacity(selectedTab == .favorites ? 1 : 0)
                 .allowsHitTesting(selectedTab == .favorites)
-
-                tabStack(path: $searchPath) {
-                    SearchView(openRoute: { searchPath.append($0) },
-                               openAccount: { showAccountSheet = true })
-                }
-                .opacity(selectedTab == .search ? 1 : 0)
-                .allowsHitTesting(selectedTab == .search)
             }
 
             VStack(spacing: 10) {
@@ -342,7 +343,8 @@ struct MainTabView: View {
         NavigationStack(path: path) {
             content()
                 .navigationDestination(for: Route.self) { route in
-                    RouteDestinationView(route: route, path: path)
+                    RouteDestinationView(route: route, path: path,
+                        openAccount: { showAccountSheet = true })
                 }
         }
     }
@@ -350,18 +352,18 @@ struct MainTabView: View {
     private var currentPath: [Route] {
         switch selectedTab {
         case .home: return homePath
-        case .catalog: return catalogPath
+        case .channels: return channelsPath
         case .favorites: return favoritesPath
-        case .search: return searchPath
+        case .movies: return moviesPath
         }
     }
 
     private func appendToCurrentTab(_ route: Route) {
         switch selectedTab {
         case .home: homePath.append(route)
-        case .catalog: catalogPath.append(route)
+        case .channels: channelsPath.append(route)
         case .favorites: favoritesPath.append(route)
-        case .search: searchPath.append(route)
+        case .movies: moviesPath.append(route)
         }
     }
 
@@ -384,11 +386,11 @@ struct MainTabView: View {
     private var floatingTabBar: some View {
         HStack(spacing: 0) {
             tabButton(.home)
-            tabButton(.catalog)
+            tabButton(.channels)
+            tabButton(.movies)
 
 
             tabButton(.favorites)
-            tabButton(.search)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 8)
@@ -550,6 +552,7 @@ struct RouteDestinationView: View {
     @EnvironmentObject var app: AppState
     let route: Route
     @Binding var path: [Route]
+    var openAccount: () -> Void = {}
 
     var body: some View {
         switch route {
@@ -564,6 +567,9 @@ struct RouteDestinationView: View {
             GuideView(openRoute: { path.append($0) })
         case .settings:
             SettingsView(openRoute: { path.append($0) })
+        case .search:
+            SearchView(openRoute: { path.append($0) },
+                       openAccount: openAccount)
         }
     }
 }

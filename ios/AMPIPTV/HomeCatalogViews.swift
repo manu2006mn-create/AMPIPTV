@@ -2,35 +2,37 @@ import SwiftUI
 
 // MARK: - Acasă
 
-/// Acasă ca în poze: bară sus (logo + pastilă), pastilă lată cu lista,
-/// ilustrație mare TV cu play în gradient albastru-argintiu, titlu,
-/// subtitlu, buton mare „Începe vizionarea”, spațiu generos; dedesubt,
-/// la scroll, Cele mai vizionate/Recomandate + Grupuri (funcții păstrate).
+/// Acasă din mockupul aprobat de Manu (2027-01-02): antet AMPIPTV +
+/// căutare/setări/cont, salut, card mare „Continuă vizionarea”,
+/// chips Live / Filme / Desene / Muzică, listă scurtă „Canale live”
+/// cu logo, program, bară EPG și insignă LIVE. Filmele populare
+/// rămân dedesubt, la scroll; grupurile complete sunt în taburile
+/// Canale/Filme, căutarea în antet.
 struct HomeView: View {
     @EnvironmentObject var app: AppState
     let openRoute: (Route) -> Void
-    let goToCatalog: () -> Void
+    let goToChannels: () -> Void
+    let goToMovies: () -> Void
     let openAccount: () -> Void
+    @State private var selectedChip = "Live"
 
     var body: some View {
         ZStack {
             AppBackground()
             ScrollView {
-                VStack(alignment: .leading, spacing: 28) {
+                VStack(alignment: .leading, spacing: 22) {
                     TopBar(isRefreshing: app.isRefreshing,
                            onRefresh: {
                                Task { await app.refreshFromServer() }
                            },
                            onSettings: { openRoute(.settings) },
-                           onAccount: openAccount)
+                           onAccount: openAccount,
+                           onSearch: { openRoute(.search) })
                     greeting
-                    heroCard
+                    continueCard
+                    chips
                     liveSection
                     moviesSection
-                    categoriesSection
-                    playlistSelector
-                    mostWatchedSection
-                    groupsSection
                     BottomBarSpacer()
                 }
                 .padding(.horizontal, 16)
@@ -41,348 +43,268 @@ struct HomeView: View {
         .navigationBarHidden(true)
     }
 
-
     private var greeting: some View {
-        HStack(alignment: .bottom) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Bine ai revenit,")
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.silver)
-                Text("Ce vrei să\nurmărești astăzi?")
-                    .font(.system(size: 30, weight: .bold))
-                    .foregroundStyle(Theme.textPrimary)
-            }
-            Spacer(minLength: 0)
+        VStack(alignment: .leading, spacing: 3) {
             Text(Self.todayLabel())
                 .font(.caption.weight(.semibold))
+                .foregroundStyle(Theme.accent)
+            Text(Self.greetingText())
+                .font(.system(size: 32, weight: .bold))
+                .foregroundStyle(Theme.textPrimary)
+            Text("Ce vrei să urmărești astăzi?")
+                .font(.subheadline)
                 .foregroundStyle(Theme.silver)
+        }
+    }
+
+    private static func greetingText() -> String {
+        switch Calendar.current.component(.hour, from: Date()) {
+        case 5..<12: return "Bună dimineața"
+        case 12..<18: return "Bună ziua"
+        default: return "Bună seara"
         }
     }
 
     private static func todayLabel() -> String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "ro")
-        f.dateFormat = "EEEE, d MMM"
+        f.dateFormat = "EEEE, d MMMM"
         return f.string(from: Date()).capitalized
     }
 
-    private var heroChannel: Channel? {
-        app.channels.first { $0.section == .movies && $0.logo != nil }
-            ?? app.channels.first { $0.section != .live }
-            ?? app.mostWatched(limit: 1).first
+    private var continueChannel: Channel? {
+        if let current = app.playback.channel { return current }
+        if app.hasWatchHistory, let first = app.mostWatched(limit: 1).first {
+            return first
+        }
+        return app.channels.first { $0.section == .movies && $0.logo != nil }
+            ?? app.channels.first
     }
 
     @ViewBuilder
-    private var heroCard: some View {
-        if let channel = heroChannel {
-            ZStack(alignment: .bottomLeading) {
-                AsyncImage(url: channel.logo.flatMap(URL.init(string:))) { phase in
-                    if let image = phase.image {
-                        image.resizable().scaledToFill()
-                    } else {
-                        LinearGradient(colors: [Theme.surface, Theme.surfaceDeep],
-                                       startPoint: .topLeading, endPoint: .bottomTrailing)
+    private var continueCard: some View {
+        if let channel = continueChannel {
+            Button { openRoute(.player(channel)) } label: {
+                ZStack(alignment: .bottomLeading) {
+                    AsyncImage(
+                        url: channel.logo.flatMap(URL.init(string:))) { phase in
+                        if let image = phase.image {
+                            image.resizable().scaledToFill()
+                        } else {
+                            LinearGradient(
+                                colors: [Theme.surface, Theme.surfaceDeep],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing)
+                        }
                     }
-                }
-                .frame(height: 230)
-                .clipped()
-                LinearGradient(colors: [.clear, Color.black.opacity(0.85)],
-                               startPoint: .center, endPoint: .bottom)
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(channel.group.uppercased())
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(Theme.accent)
-                    Text(channel.name)
-                        .font(.title2.bold())
-                        .foregroundStyle(.white)
-                        .lineLimit(2)
-                    HStack(spacing: 10) {
-                        Button { openRoute(.player(channel)) } label: {
-                            Label("Vizionează acum", systemImage: "play.fill")
-                                .font(.subheadline.weight(.bold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 18).padding(.vertical, 11)
-                                .background(Capsule().fill(Color(red: 0.05, green: 0.45, blue: 0.95)))
-                        }.buttonStyle(.plain)
-                        Button { app.toggleFavorite(channel) } label: {
-                            Image(systemName: app.isFavorite(channel) ? "heart.fill" : "plus")
-                                .foregroundStyle(.white)
-                                .frame(width: 42, height: 42)
-                                .background(Circle().fill(Color.black.opacity(0.45)))
-                                .overlay(Circle().stroke(Theme.silverBorder, lineWidth: 1))
-                        }.buttonStyle(.plain)
-                        .accessibilityLabel("Favorite")
+                    .frame(maxWidth: .infinity, minHeight: 190,
+                           maxHeight: 190)
+                    .clipped()
+                    LinearGradient(
+                        colors: [.clear, Color.black.opacity(0.88)],
+                        startPoint: .center, endPoint: .bottom)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(app.hasWatchHistory || app.playback.channel != nil
+                             ? "Continuă vizionarea" : "Începe vizionarea")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Theme.silver)
+                        Text(channel.name)
+                            .font(.title2.bold())
+                            .foregroundStyle(.white)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                        Text(continueSubtitle(for: channel))
+                            .font(.caption)
+                            .foregroundStyle(Theme.silver)
+                            .lineLimit(1)
+                        if let programme = app.nowProgramme(for: channel) {
+                            ThinProgressBar(
+                                value: programme.progress(Date()), height: 4)
+                        }
                     }
+                    .padding(16)
+                    .padding(.trailing, 64)
+                    VStack {
+                        Spacer()
+                        HStack {
+                            Spacer()
+                            Image(systemName: "play.fill")
+                                .font(.system(size: 18, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 48, height: 48)
+                                .background(Circle().fill(
+                                    Color.black.opacity(0.45)))
+                                .overlay(Circle().stroke(
+                                    Theme.silverBorder, lineWidth: 1))
+                        }
+                    }
+                    .padding(16)
                 }
-                .padding(16)
+                .frame(height: 190)
+                .clipShape(RoundedRectangle(cornerRadius: 20,
+                                            style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 20,
+                                          style: .continuous)
+                    .stroke(Theme.silverBorder, lineWidth: 1))
+                .contentShape(Rectangle())
             }
-            .frame(height: 230)
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .stroke(Theme.silverBorder, lineWidth: 1))
-        } else {
-            hero
+            .buttonStyle(.plain)
+            .accessibilityLabel("Continuă vizionarea \(channel.name)")
         }
     }
 
-    private func sectionHeader(_ title: String) -> some View {
-        HStack {
-            Text(title).font(.title3.bold()).foregroundStyle(Theme.textPrimary)
-            Spacer()
-            Button("Vezi tot ›") { goToCatalog() }
-                .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
+    private func continueSubtitle(for channel: Channel) -> String {
+        if let programme = app.nowProgramme(for: channel) {
+            return "\(programme.title) · \(EpgRemaining.label(stop: programme.stop))"
         }
+        return "\(channel.group) · \(channel.section.title)"
+    }
+
+    private var chips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                chip("Live", "dot.radiowaves.left.and.right") {
+                    goToChannels()
+                }
+                chip("Filme", "film") { goToMovies() }
+                chip("Desene", "play.rectangle") {
+                    openGroupIfExists(["Desene Animate", "Desene"])
+                }
+                chip("Muzică", "music.note") {
+                    openGroupIfExists(["Muzică & Radio", "Muzica", "Muzică"])
+                }
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
+    private func chip(_ title: String, _ icon: String,
+                      action: @escaping () -> Void) -> some View {
+        let selected = selectedChip == title
+        return Button {
+            selectedChip = title
+            action()
+        } label: {
+            Label(title, systemImage: icon)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(selected ? .white : Theme.silver)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(Capsule().fill(selected
+                    ? Color(red: 0.05, green: 0.45, blue: 0.95)
+                    : Theme.surfaceMuted))
+                .overlay(Capsule().stroke(Theme.silverBorder, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+    }
+
+    private func openGroupIfExists(_ names: [String]) {
+        if let group = app.groups().first(where: { names.contains($0.name) }) {
+            openRoute(.group(name: group.name, section: nil))
+        } else {
+            goToChannels()
+        }
+    }
+
+    private var liveChannels: [Channel] {
+        var seen = Set<String>()
+        var result: [Channel] = []
+        for channel in app.mostWatched(limit: 20)
+        where channel.section == .live {
+            if seen.insert(channel.favoriteKey).inserted {
+                result.append(channel)
+            }
+        }
+        for channel in app.channels where channel.section == .live {
+            if result.count >= 4 { break }
+            if seen.insert(channel.favoriteKey).inserted {
+                result.append(channel)
+            }
+        }
+        return Array(result.prefix(4))
     }
 
     private var liveSection: some View {
-        let items = Array(app.channels.filter { $0.section == .live }.prefix(15))
-        return VStack(alignment: .leading, spacing: 12) {
-            sectionHeader("Canale Live")
-            if items.isEmpty {
-                Text("Lista este goală deocamdată.").foregroundStyle(Theme.silver)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Canale live")
+                    .font(.title3.bold())
+                    .foregroundStyle(Theme.textPrimary)
+                Spacer()
+                Button("Vezi tot") { goToChannels() }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.accent)
+            }
+            if liveChannels.isEmpty {
+                Text("Lista este goală deocamdată. Trage în jos pentru reîmprospătare.")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.silver)
             } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 12) {
-                        ForEach(items) { channel in
-                            Button { openRoute(.player(channel)) } label: {
-                                VStack(alignment: .leading, spacing: 8) {
-                                    ChannelLogo(channel: channel, size: 72)
-                                    Text(channel.name).font(.caption.weight(.semibold))
-                                        .foregroundStyle(Theme.textPrimary).lineLimit(1)
-                                    Text("● LIVE").font(.caption2.weight(.bold))
-                                        .foregroundStyle(.white)
-                                        .padding(.horizontal, 8).padding(.vertical, 3)
-                                        .background(Capsule().fill(Color.red.opacity(0.75)))
-                                }
-                                .padding(12).frame(width: 112, alignment: .leading)
-                                .background(RoundedRectangle(cornerRadius: 16).fill(Theme.surfaceMuted))
-                                .overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.silverBorder, lineWidth: 1))
-                            }.buttonStyle(.plain)
+                VStack(spacing: 10) {
+                    ForEach(liveChannels) { channel in
+                        LiveChannelCard(channel: channel) {
+                            openRoute(.player(channel))
                         }
-                    }.padding(.vertical, 2)
+                    }
                 }
             }
         }
     }
 
     private var moviesSection: some View {
-        let items = Array(app.channels.filter { $0.section == .movies }.prefix(15))
+        let items = Array(app.channels.filter { $0.section == .movies }
+            .prefix(15))
         return Group {
             if !items.isEmpty {
                 VStack(alignment: .leading, spacing: 12) {
-                    sectionHeader("Filme Populare")
+                    HStack {
+                        Text("Filme")
+                            .font(.title3.bold())
+                            .foregroundStyle(Theme.textPrimary)
+                        Spacer()
+                        Button("Vezi tot") { goToMovies() }
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Theme.accent)
+                    }
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(alignment: .top, spacing: 12) {
                             ForEach(items) { channel in
                                 Button { openRoute(.player(channel)) } label: {
                                     VStack(alignment: .leading, spacing: 6) {
-                                        AsyncImage(url: channel.logo.flatMap(URL.init(string:))) { phase in
+                                        AsyncImage(
+                                            url: channel.logo
+                                                .flatMap(URL.init(string:))) { phase in
                                             if let image = phase.image {
                                                 image.resizable().scaledToFill()
                                             } else {
-                                                ZStack { Theme.surfaceDeep
-                                                    Image(systemName: "film").foregroundStyle(Theme.silver) }
+                                                ZStack {
+                                                    Theme.surfaceDeep
+                                                    Image(systemName: "film")
+                                                        .foregroundStyle(Theme.silver)
+                                                }
                                             }
                                         }
-                                        .frame(width: 104, height: 150).clipped()
-                                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                                        Text(channel.name).font(.caption.weight(.semibold))
-                                            .foregroundStyle(Theme.textPrimary).lineLimit(2)
+                                        .frame(width: 104, height: 150)
+                                        .clipped()
+                                        .clipShape(RoundedRectangle(
+                                            cornerRadius: 12))
+                                        Text(channel.name)
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(Theme.textPrimary)
+                                            .lineLimit(2)
                                             .multilineTextAlignment(.leading)
-                                        Text(channel.group).font(.caption2)
-                                            .foregroundStyle(Theme.silverDim).lineLimit(1)
-                                    }.frame(width: 104, alignment: .leading)
-                                }.buttonStyle(.plain)
-                            }
-                        }.padding(.vertical, 2)
-                    }
-                }
-            }
-        }
-    }
-
-    private var categoriesSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            sectionHeader("Categorii")
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
-                    categoryChip("Toate", "tv", selected: true) { goToCatalog() }
-                    categoryChip("Filme", "film") { openGroupIfExists(["Filme"]) }
-                    categoryChip("Desene", "play.rectangle") { openGroupIfExists(["Desene Animate", "Desene"]) }
-                    categoryChip("Sport", "trophy") { openGroupIfExists(["Sport"]) }
-                    categoryChip("Știri", "globe") { openGroupIfExists(["General", "Știri"]) }
-                    categoryChip("Muzică", "music.note") { openGroupIfExists(["Muzică & Radio", "Muzica"]) }
-                }.padding(.vertical, 2)
-            }
-        }
-    }
-
-    private func openGroupIfExists(_ names: [String]) {
-        if let group = app.groups().first(where: { names.contains($0.name) }) {
-            openRoute(.group(name: group.name, section: nil))
-        } else { goToCatalog() }
-    }
-
-    private func categoryChip(_ title: String, _ icon: String, selected: Bool = false,
-                              action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: icon)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(selected ? .white : Theme.silver)
-                .padding(.horizontal, 16).padding(.vertical, 10)
-                .background(Capsule().fill(selected
-                    ? Color(red: 0.05, green: 0.45, blue: 0.95) : Theme.surfaceMuted))
-                .overlay(Capsule().stroke(Theme.silverBorder, lineWidth: 1))
-        }.buttonStyle(.plain)
-    }
-
-    /// Pastilă lată „Lista: Lista din panou”, fără URL brut. Meniul are
-    /// doar comutarea panou / playlist personalizat deja salvat și
-    /// revenirea la panou; fără „Adaugă playlist”.
-    private var playlistSelector: some View {
-        Menu {
-            Button {
-                app.usePanelPlaylist()
-            } label: {
-                Label("Lista din panou",
-                      systemImage: app.isCustomPlaylist
-                          ? "list.bullet.rectangle" : "checkmark.circle.fill")
-            }
-            if app.hasCustomPlaylist {
-                Button {
-                    app.useCustomPlaylist()
-                } label: {
-                    Label("Playlist personalizat",
-                          systemImage: app.isCustomPlaylist
-                              ? "checkmark.circle.fill" : "list.bullet.rectangle")
-                }
-            }
-        } label: {
-            HStack(spacing: 10) {
-                Image(systemName: "list.bullet.rectangle.fill")
-                    .foregroundStyle(Theme.accent)
-                Text(app.isCustomPlaylist
-                     ? "Lista: Playlist personalizat"
-                     : "Lista: Lista din panou")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Theme.textPrimary)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Theme.silverDim)
-            }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 14)
-            .background(Capsule().fill(Theme.surfaceMuted))
-            .overlay(Capsule().stroke(Theme.silverBorder, lineWidth: 1))
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var hero: some View {
-        VStack(spacing: 20) {
-            HeroTVIllustration()
-                .padding(.top, 12)
-            Text("Toate canalele tale preferate într-o singură aplicație")
-                .font(.title2.bold())
-                .foregroundStyle(Theme.textPrimary)
-                .multilineTextAlignment(.center)
-            Text("Răsfoiește canalele preferate și descoperă conținut nou.")
-                .font(.subheadline)
-                .foregroundStyle(Theme.silver)
-                .multilineTextAlignment(.center)
-            Button("Începe vizionarea") { goToCatalog() }
-                .buttonStyle(PrimaryButtonStyle())
-                .padding(.top, 4)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, 8)
-        .padding(.bottom, 24)
-    }
-
-    private var mostWatchedSection: some View {
-        let channels = app.mostWatched()
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(app.hasWatchHistory ? "Cele mai vizionate" : "Recomandate")
-                    .font(.title3.bold())
-                    .foregroundStyle(Theme.textPrimary)
-                Spacer()
-                if !channels.isEmpty {
-                    Button("Vezi tot") { openRoute(.mostWatched) }
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Theme.accent)
-                }
-            }
-
-            if channels.isEmpty {
-                Text("Lista este goală deocamdată. Trage în jos pentru reîmprospătare.")
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.silver)
-            } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 12) {
-                        ForEach(channels) { channel in
-                            Button {
-                                openRoute(.player(channel))
-                            } label: {
-                                VStack(alignment: .leading, spacing: 10) {
-                                    ChannelLogo(channel: channel, size: 64)
-                                    Text(channel.name)
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(Theme.textPrimary)
-                                        .lineLimit(2)
-                                        .multilineTextAlignment(.leading)
-                                    if app.hasWatchHistory {
-                                        Text(watchLabel(for: channel))
-                                            .font(.caption)
+                                        Text(channel.group)
+                                            .font(.caption2)
                                             .foregroundStyle(Theme.silverDim)
                                             .lineLimit(1)
                                     }
-                                    Spacer(minLength: 0)
+                                    .frame(width: 104, alignment: .leading)
                                 }
-                                .padding(14)
-                                .frame(width: 150, height: 168, alignment: .topLeading)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                        .fill(Theme.surfaceMuted))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                        .stroke(Theme.silverBorder, lineWidth: 1))
-                                .contentShape(Rectangle())
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
-                    }
-                    .padding(.vertical, 2)
-                }
-            }
-        }
-    }
-
-    private func watchLabel(for channel: Channel) -> String {
-        let count = app.playCount(for: channel)
-        return count == 1 ? "Vizionat o dată" : "Vizionat de \(count) ori"
-    }
-
-    private var groupsSection: some View {
-        let groups = app.groups()
-        return VStack(alignment: .leading, spacing: 8) {
-            Text("Grupuri de canale")
-                .font(.title3.bold())
-                .foregroundStyle(Theme.textPrimary)
-            if groups.isEmpty {
-                Text("Niciun grup încă.")
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.silver)
-            } else {
-                LazyVStack(spacing: 0) {
-                    ForEach(groups) { group in
-                        GroupRow(group: group) {
-                            openRoute(.group(name: group.name, section: nil))
-                        }
+                        .padding(.vertical, 2)
                     }
                 }
             }
@@ -525,10 +447,22 @@ struct MostWatchedView: View {
 /// grupului”, grupuri rânduri simple plate.
 struct CatalogView: View {
     @EnvironmentObject var app: AppState
+    let title: String
+    let allowedSections: [ChannelSection]
     let openRoute: (Route) -> Void
     let openAccount: () -> Void
-    @State private var section: ChannelSection = .live
+    @State private var section: ChannelSection
     @State private var searchText = ""
+
+    init(title: String, allowedSections: [ChannelSection],
+         openRoute: @escaping (Route) -> Void,
+         openAccount: @escaping () -> Void) {
+        self.title = title
+        self.allowedSections = allowedSections
+        self.openRoute = openRoute
+        self.openAccount = openAccount
+        _section = State(initialValue: allowedSections.first ?? .live)
+    }
 
     private var visibleGroups: [ChannelGroup] {
         let groups = app.groups(in: section)
@@ -548,10 +482,11 @@ struct CatalogView: View {
                                Task { await app.refreshFromServer() }
                            },
                            onSettings: { openRoute(.settings) },
-                           onAccount: openAccount)
-                    ScreenTitle(title: "Catalog")
+                           onAccount: openAccount,
+                           onSearch: { openRoute(.search) })
+                    ScreenTitle(title: title)
                     sectionTabs
-                    AppTextField(placeholder: "Numele grupului", text: $searchText)
+                    AppTextField(placeholder: "Caută un grup", text: $searchText)
 
                     if visibleGroups.isEmpty {
                         EmptyStateView(
@@ -581,7 +516,7 @@ struct CatalogView: View {
 
     private var sectionTabs: some View {
         HStack(spacing: 26) {
-            ForEach(ChannelSection.allCases, id: \.self) { item in
+            ForEach(allowedSections, id: \.self) { item in
                 UnderlineTab(title: item == .live ? "Canale" : item.title,
                              selected: section == item) {
                     section = item

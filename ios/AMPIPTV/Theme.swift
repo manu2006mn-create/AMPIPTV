@@ -122,12 +122,20 @@ struct TopBar: View {
     let onRefresh: () -> Void
     let onSettings: () -> Void
     let onAccount: () -> Void
+    var onSearch: (() -> Void)? = nil
 
     var body: some View {
         HStack(spacing: 12) {
             AmpLogo(markSize: 27, wordmarkSize: 17)
             Spacer(minLength: 0)
             HStack(spacing: 20) {
+                if let onSearch {
+                    Button(action: onSearch) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 18, weight: .semibold))
+                    }
+                    .accessibilityLabel("Căutare")
+                }
                 Button(action: onRefresh) {
                     if isRefreshing {
                         ProgressView()
@@ -273,6 +281,7 @@ struct AppTextField: View {
 struct ChannelLogo: View {
     let channel: Channel
     var size: CGFloat = 64
+    var circular = false
 
     var body: some View {
         AsyncImage(url: channel.logo.flatMap(URL.init(string:))) { phase in
@@ -287,12 +296,16 @@ struct ChannelLogo: View {
         }
         .frame(width: size, height: size)
         .background(
-            RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
+            RoundedRectangle(cornerRadius: circular ? size / 2 : size * 0.22,
+                             style: .continuous)
                 .fill(Theme.surfaceDeep))
         .overlay(
-            RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
+            RoundedRectangle(cornerRadius: circular ? size / 2 : size * 0.22,
+                             style: .continuous)
                 .stroke(Theme.silverBorder, lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous))
+        .clipShape(RoundedRectangle(
+            cornerRadius: circular ? size / 2 : size * 0.22,
+            style: .continuous))
     }
 }
 
@@ -396,7 +409,7 @@ struct ChannelRow: View {
             Button {
                 app.toggleFavorite(channel)
             } label: {
-                Image(systemName: app.isFavorite(channel) ? "star.fill" : "star")
+                Image(systemName: app.isFavorite(channel) ? "heart.fill" : "heart")
                     .font(.title3)
                     .foregroundStyle(app.isFavorite(channel)
                                      ? Theme.accent : Theme.silverDim)
@@ -411,6 +424,88 @@ struct ChannelRow: View {
         .overlay(alignment: .bottom) {
             Rectangle().fill(Theme.hairline).frame(height: 0.5)
         }
+    }
+}
+
+/// Cât mai rămâne din programul curent, pentru bara EPG.
+enum EpgRemaining {
+    static func label(stop: Date, now: Date = Date()) -> String {
+        let minutes = max(0, Int(ceil(stop.timeIntervalSince(now) / 60)))
+        if minutes < 1 { return "se termină acum" }
+        return minutes == 1 ? "mai rămâne 1 min"
+            : "mai rămân \(minutes) min"
+    }
+}
+
+/// Card de canal live ca în mockupul aprobat: logo circular, nume,
+/// program + ore, insignă LIVE și inimă de favorite.
+struct LiveChannelCard: View {
+    @EnvironmentObject var app: AppState
+    let channel: Channel
+    let onTap: () -> Void
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Button(action: onTap) {
+                HStack(spacing: 14) {
+                    ChannelLogo(channel: channel, size: 56, circular: true)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(channel.name)
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(Theme.textPrimary)
+                            .lineLimit(1)
+                        if let programme = app.nowProgramme(for: channel) {
+                            Text(programme.title)
+                                .font(.caption)
+                                .foregroundStyle(Theme.silver)
+                                .lineLimit(1)
+                            HStack(spacing: 8) {
+                                Text("\(EpgTime.format(programme.start)) – \(EpgTime.format(programme.stop))")
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(Theme.silverDim)
+                                ThinProgressBar(
+                                    value: programme.progress(Date()))
+                                Text(EpgRemaining.label(
+                                    stop: programme.stop))
+                                    .font(.caption2)
+                                    .foregroundStyle(Theme.silverDim)
+                                    .lineLimit(1)
+                            }
+                        } else {
+                            Text(channel.group)
+                                .font(.caption)
+                                .foregroundStyle(Theme.silverDim)
+                                .lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            VStack(alignment: .trailing, spacing: 8) {
+                Text("● LIVE")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(Color.red.opacity(0.8)))
+                Button { app.toggleFavorite(channel) } label: {
+                    Image(systemName: app.isFavorite(channel)
+                          ? "heart.fill" : "heart")
+                        .foregroundStyle(app.isFavorite(channel)
+                                         ? Theme.accent : Theme.silverDim)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(app.isFavorite(channel)
+                    ? "Scoate de la favorite" : "Adaugă la favorite")
+            }
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous)
+            .fill(Theme.surfaceMuted.opacity(0.92)))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+            .stroke(Theme.silverBorder, lineWidth: 1))
     }
 }
 
