@@ -8,6 +8,52 @@ struct ChannelGroup: Identifiable, Hashable {
     var id: String { name }
 }
 
+/// Ordinea canalelor în grupuri, cerută de Manu: alfabetic A–Z,
+/// românesc, fără diferență de majuscule/diacritice, iar canalul
+/// Info (MANU-INFO / Info) rămâne fixat primul în grupul lui.
+/// Doar canalele live se sortează; titlurile din catalog
+/// Filme/Desene își păstrează locul și ordinea relativă.
+enum ChannelOrdering {
+    static func isInfoChannel(_ channel: Channel) -> Bool {
+        let name = normalized(channel.name)
+        return name == "info" || name == "manu-info"
+            || name.hasPrefix("manu-info ") || name.hasPrefix("info ")
+            || name.contains("manu-info")
+    }
+
+    static func normalized(_ text: String) -> String {
+        text.folding(options: [.diacriticInsensitive, .caseInsensitive],
+                     locale: Locale(identifier: "ro"))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+    }
+
+    /// Comparație A–Z românească, naturală pentru numere
+    /// (ex. TVR 2 înainte de TVR 10), Info mereu primul.
+    static func areInOrder(_ lhs: Channel, _ rhs: Channel) -> Bool {
+        let leftInfo = isInfoChannel(lhs)
+        let rightInfo = isInfoChannel(rhs)
+        if leftInfo != rightInfo { return leftInfo }
+        let result = normalized(lhs.name).compare(
+            normalized(rhs.name), options: [.numeric],
+            range: nil, locale: Locale(identifier: "ro"))
+        if result != .orderedSame { return result == .orderedAscending }
+        return normalized(lhs.group) < normalized(rhs.group)
+    }
+
+    /// Sortează canalele live alfabetic, păstrând titlurile de
+    /// catalog pe locurile lor (nu le reordonează).
+    static func sortedWithinGroup(_ channels: [Channel]) -> [Channel] {
+        let liveSorted = channels
+            .filter { $0.section == .live }
+            .sorted(by: areInOrder)
+        var iterator = liveSorted.makeIterator()
+        return channels.map { channel in
+            channel.section == .live ? (iterator.next() ?? channel) : channel
+        }
+    }
+}
+
 /// Starea aplicației și fluxul de activare, ca în aplicația Android:
 /// e-mail -> cerere în panoul administratorului -> aprobare + listă din
 /// panou -> aplicația primește lista automat și intră în canale.
@@ -196,9 +242,9 @@ final class AppState: ObservableObject {
     }
 
     func channels(inGroup group: String, section: ChannelSection? = nil) -> [Channel] {
-        channels.filter {
+        ChannelOrdering.sortedWithinGroup(channels.filter {
             $0.group == group && (section == nil || $0.section == section)
-        }
+        })
     }
 
     var favoriteChannels: [Channel] {

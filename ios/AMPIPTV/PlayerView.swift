@@ -2415,14 +2415,16 @@ struct PlayerView: View {
         .accessibilityLabel(label)
     }
 
-    /// Canalele din același grup și secțiune, în ordinea din listă,
-    /// fără duplicate: lista pentru anterior/următor la live.
+    /// Canalele din același grup și secțiune, alfabetic cu Info
+    /// primul (ca în lista grupului), fără duplicate: lista pentru
+    /// anterior/următor la live.
     private var siblingChannels: [Channel] {
         var seen = Set<String>()
-        return app.channels.filter {
+        let unique = app.channels.filter {
             $0.group == channel.group && $0.section == channel.section
                 && seen.insert($0.favoriteKey).inserted
         }
+        return ChannelOrdering.sortedWithinGroup(unique)
     }
 
     /// Schimbă canalul în același ecran (cu revenire circulară la

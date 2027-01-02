@@ -124,9 +124,10 @@ struct SearchView: View {
 
     private var matchingChannels: [Channel] {
         guard !query.isEmpty else { return [] }
-        return Array(app.channels.filter {
-            $0.name.localizedCaseInsensitiveContains(query)
-        }.prefix(100))
+        return Array(ChannelOrdering.sortedWithinGroup(
+            app.channels.filter {
+                $0.name.localizedCaseInsensitiveContains(query)
+            }).prefix(100))
     }
 
     var body: some View {

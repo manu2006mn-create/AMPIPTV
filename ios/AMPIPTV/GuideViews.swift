@@ -16,7 +16,8 @@ struct GuideView: View {
         let live = app.channels.filter {
             $0.section == .live && seen.insert($0.favoriteKey).inserted
         }
-        let source = live.isEmpty ? app.channels : live
+        let source = ChannelOrdering.sortedWithinGroup(
+            live.isEmpty ? app.channels : live)
         let query = searchText.trimmingCharacters(in: .whitespaces)
         guard !query.isEmpty else { return source }
         return source.filter { $0.name.localizedCaseInsensitiveContains(query) }
