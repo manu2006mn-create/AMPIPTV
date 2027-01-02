@@ -115,15 +115,15 @@ struct AMPIPTVWidgetView: View {
     // MARK: Mediu: Continuă vizionarea + Live / Muzică / Filme / Favorite
 
     private var mediumView: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 10) {
-                logoRow(markSize: 30, fontSize: 17)
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 8) {
+                logoRow(markSize: 28, fontSize: 16)
                 Link(destination: WidgetLink.continueWatching) {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 9) {
                         Image(systemName: "play.fill")
-                            .font(.system(size: 15, weight: .bold))
+                            .font(.system(size: 13, weight: .bold))
                             .foregroundStyle(.white)
-                            .frame(width: 38, height: 38)
+                            .frame(width: 34, height: 34)
                             .background(Circle().fill(LinearGradient(
                                 colors: [WidgetTheme.accent,
                                          WidgetTheme.accentDeep],
@@ -133,27 +133,30 @@ struct AMPIPTVWidgetView: View {
                                 WidgetTheme.silver.opacity(0.55), lineWidth: 1))
                             .shadow(color: WidgetTheme.accent.opacity(0.55),
                                     radius: 8, y: 2)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Continuă vizionarea")
-                                .font(.subheadline.weight(.bold))
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Continuă")
+                                .font(.system(size: 14, weight: .bold))
                                 .foregroundStyle(.white)
-                                .lineLimit(2)
-                                .multilineTextAlignment(.leading)
-                            Text("Ultimul canal / titlu")
-                                .font(.caption2)
+                                .lineLimit(1)
+                            Text("vizionarea")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                            Text("Ultimul titlu")
+                                .font(.system(size: 10))
                                 .foregroundStyle(WidgetTheme.silverDim)
                                 .lineLimit(1)
                         }
                         Spacer(minLength: 0)
                     }
-                    .padding(10)
+                    .padding(9)
                     .frame(maxWidth: .infinity, maxHeight: .infinity,
                            alignment: .leading)
                     .glassPanel(cornerRadius: 16)
                 }
                 .accessibilityLabel("Continuă vizionarea")
             }
-            .frame(width: 152)
+            .frame(width: 158)
 
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 8),
                                 GridItem(.flexible(), spacing: 8)],
@@ -181,7 +184,7 @@ struct AMPIPTVWidgetView: View {
             }
             .frame(maxWidth: .infinity)
         }
-        .padding(14)
+        .padding(12)
     }
 
     // MARK: Piese comune

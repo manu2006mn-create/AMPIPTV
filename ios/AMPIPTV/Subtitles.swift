@@ -169,3 +169,26 @@ enum SubtitleSync {
         return "0 s (fără decalaj)"
     }
 }
+
+/// Scrie cue-urile ca WebVTT pentru pista nativă legible din
+/// compoziție (aceea apare și în PiP, spre deosebire de overlay).
+/// Offset pozitiv = mai devreme, deci timpii nativi se mută înapoi.
+enum WebVttWriter {
+    static func make(cues: [SubtitleCue], offsetSeconds: Double) -> String {
+        var out = "WEBVTT\n\n"
+        for cue in cues {
+            let start = max(0, cue.start - offsetSeconds)
+            let end = max(start + 0.1, cue.end - offsetSeconds)
+            out += "\(timestamp(start)) --> \(timestamp(end))\n"
+            out += cue.text + "\n\n"
+        }
+        return out
+    }
+    static func timestamp(_ seconds: Double) -> String {
+        let total = max(0, seconds)
+        let h = Int(total) / 3600
+        let m = (Int(total) % 3600) / 60
+        let s = total - Double(h * 3600 + m * 60)
+        return String(format: "%02d:%02d:%06.3f", h, m, s)
+    }
+}

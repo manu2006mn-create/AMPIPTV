@@ -54,6 +54,10 @@ final class PlaybackController: NSObject, ObservableObject {
     /// AVPlayer nu o încarcă singur la MP4, o afișăm noi ca overlay.
     @Published private(set) var hasExternalSubtitle = false
     @Published private(set) var externalSubtitleEnabled = false
+    /// Subtitrarea externă a fost pusă ca pistă nativă legible într-o
+    /// compoziție AVFoundation: aceea se randează și în PiP. Dacă
+    /// compoziția eșuează, rămâne overlay-ul din aplicație.
+    @Published private(set) var nativeExternalSubtitleActive = false
     @Published private(set) var currentSubtitleText: String?
     /// Decalaj de sincronizare a traducerii externe, memorat per titlu.
     /// Pozitiv = traducerea apare mai devreme; negativ = mai târziu.
@@ -134,6 +138,9 @@ final class PlaybackController: NSObject, ObservableObject {
     private var nowPlayingProgramme: String?
     private var artworkImage: UIImage?
     private var artworkChannelKey: String?
+    private var lastResumeSaveAt: Date?
+    private var nativeSubtitleTask: Task<Void, Never>?
+    private var nativeExternalOptionIndex: Int?
 
     override init() {
         super.init()
@@ -212,6 +219,15 @@ final class PlaybackController: NSObject, ObservableObject {
         playbackErrorMessage = nil
         pendingSeekTarget = nil
         seekInFlightTarget = nil
+        // Continuă vizionarea: filmele VOD reiau de unde a rămas.
+        if newChannel.section == .movies, !newChannel.isVirtualChannel,
+           let record = Store.shared.resumeRecord(forKey: newChannel.favoriteKey),
+           let target = ResumePolicy.resumeTarget(
+               position: record.positionSeconds,
+               duration: record.durationSeconds) {
+            pendingSeekTarget = target
+            currentTimeSeconds = target
+        }
         channel = newChannel
         nowPlayingProgramme = nil
         artworkImage = nil
@@ -224,8 +240,12 @@ final class PlaybackController: NSObject, ObservableObject {
         audibleGroup = nil
         legibleOptions = []
         audibleOptions = []
+        nativeExternalSubtitleActive = false
+        nativeExternalOptionIndex = nil
+        nativeSubtitleTask?.cancel()
+        nativeSubtitleTask = nil
         resetExternalSubtitle(for: newChannel)
-        currentTimeSeconds = 0
+        if pendingSeekTarget == nil { currentTimeSeconds = 0 }
         durationSeconds = nil
         if let player {
             // Aceeași instanță: PiP/fullscreen/mini rămân legate de ea,
@@ -272,6 +292,7 @@ final class PlaybackController: NSObject, ObservableObject {
     }
 
     func pause() {
+        saveResumePositionNow()
         wantsPlay = false
         isBackgroundAudioActive = false
         player?.pause()
@@ -436,6 +457,7 @@ final class PlaybackController: NSObject, ObservableObject {
     }
 
     func stop() {
+        saveResumePositionNow()
         setSleepTimer(minutes: nil)
         backgroundFallbackTask?.cancel()
         backgroundFallbackTask = nil
@@ -453,6 +475,10 @@ final class PlaybackController: NSObject, ObservableObject {
         currentSubtitleText = nil
         hasExternalSubtitle = false
         externalSubtitleEnabled = false
+        nativeExternalSubtitleActive = false
+        nativeExternalOptionIndex = nil
+        nativeSubtitleTask?.cancel()
+        nativeSubtitleTask = nil
         subtitleOffsetSeconds = 0
         currentTimeSeconds = 0
         durationSeconds = nil
@@ -514,11 +540,29 @@ final class PlaybackController: NSObject, ObservableObject {
             legibleGroup = group
             legibleOptions = group.options
             subtitleTracks = group.options.enumerated().map { index, option in
-                TrackInfo(id: index, label: Self.trackLabel(option, fallback: "Subtitrare \(index + 1)"))
+                let isNativeExternal = nativeExternalSubtitleActive
+                    && index == group.options.count - 1
+                return TrackInfo(
+                    id: index,
+                    label: isNativeExternal
+                        ? "Română"
+                        : Self.trackLabel(option,
+                                          fallback: "Subtitrare \(index + 1)"))
             }
-            if externalSubtitleEnabled, hasExternalSubtitle {
-                // Traducerea externă e afișată de noi; pista din stream
-                // rămâne oprită, ca să nu apară două subtitrări.
+            if nativeExternalSubtitleActive, hasExternalSubtitle {
+                // Ultima opțiune legible e pista externă nativă (PiP).
+                nativeExternalOptionIndex = group.options.count - 1
+                if externalSubtitleEnabled,
+                   let index = nativeExternalOptionIndex,
+                   group.options.indices.contains(index) {
+                    item.select(group.options[index], in: group)
+                } else {
+                    item.select(nil, in: group)
+                }
+                selectedSubtitleIndex = nil
+            } else if externalSubtitleEnabled, hasExternalSubtitle {
+                // Traducerea externă e afișată de noi ca overlay; pista
+                // din stream rămâne oprită, ca să nu apară două.
                 item.select(nil, in: group)
                 selectedSubtitleIndex = nil
             } else if let selected = item.currentMediaSelection
@@ -527,6 +571,17 @@ final class PlaybackController: NSObject, ObservableObject {
                 selectedSubtitleIndex = index
             } else {
                 selectedSubtitleIndex = nil
+                // Pista încorporată română pornită automat: selectată
+                // nativ, deci apare și în PiP.
+                if !hasExternalSubtitle,
+                   SettingsKeys.boolDefaultTrue(SettingsKeys.autoSubtitles),
+                   let index = group.options.firstIndex(where: { option in
+                       option.locale?.languageCode == "ro"
+                           || option.displayName.localizedCaseInsensitiveContains("rom")
+                   }) {
+                    item.select(group.options[index], in: group)
+                    selectedSubtitleIndex = index
+                }
             }
         } else {
             legibleGroup = nil
@@ -555,6 +610,11 @@ final class PlaybackController: NSObject, ObservableObject {
     /// Alege subtitrarea din stream; nil = „Fără subtitrare” (oprește
     /// și subtitrarea externă). Aplicare imediată.
     func selectSubtitle(_ index: Int?) {
+        if let index, nativeExternalSubtitleActive,
+           index == nativeExternalOptionIndex {
+            selectExternalSubtitle()
+            return
+        }
         if let index, legibleOptions.indices.contains(index) {
             externalSubtitleEnabled = false
             currentSubtitleText = nil
@@ -578,10 +638,31 @@ final class PlaybackController: NSObject, ObservableObject {
         guard hasExternalSubtitle else { return }
         externalSubtitleEnabled = true
         if let item = player?.currentItem, let group = legibleGroup {
-            item.select(nil, in: group)
+            if nativeExternalSubtitleActive,
+               let index = nativeExternalOptionIndex,
+               group.options.indices.contains(index) {
+                item.select(group.options[index], in: group)
+            } else {
+                item.select(nil, in: group)
+            }
         }
         selectedSubtitleIndex = nil
         updateCurrentSubtitleText()
+    }
+
+    /// Reafirmă selecția legible înainte de PiP, ca subtitrarea
+    /// nativă (încorporată sau externă compusă) să fie randată acolo.
+    func reassertSubtitleSelectionForPiP() {
+        guard let item = player?.currentItem, let group = legibleGroup
+        else { return }
+        if externalSubtitleEnabled, nativeExternalSubtitleActive,
+           let index = nativeExternalOptionIndex,
+           group.options.indices.contains(index) {
+            item.select(group.options[index], in: group)
+        } else if let index = selectedSubtitleIndex,
+                  group.options.indices.contains(index) {
+            item.select(group.options[index], in: group)
+        }
     }
 
     /// Eticheta reglajului, cu direcția clară pentru utilizator.
@@ -608,6 +689,9 @@ final class PlaybackController: NSObject, ObservableObject {
                                               title: channel.name)
         if !externalSubtitleEnabled { selectExternalSubtitle() }
         updateCurrentSubtitleText()
+        if nativeExternalSubtitleActive {
+            scheduleNativeSubtitleRebuild()
+        }
     }
 
     func resetSubtitleOffset() {
@@ -650,7 +734,122 @@ final class PlaybackController: NSObject, ObservableObject {
                 else { return }
                 self.subtitleCues = cues
                 self.updateCurrentSubtitleText()
+                self.scheduleNativeSubtitleRebuild()
             }
+        }
+    }
+
+    /// Construiește compoziția video+audio+text nativ pentru filmele
+    /// MP4 cu subtitrare externă. Doar VOD MP4 (nu live/HLS/virtual).
+    /// La eșec rămâne overlay-ul existent, fără să stricăm redarea.
+    private func scheduleNativeSubtitleRebuild() {
+        guard let channel, channel.section == .movies,
+              !channel.isVirtualChannel, hasExternalSubtitle,
+              !subtitleCues.isEmpty,
+              URL(string: channel.url)?.path.lowercased()
+                  .hasSuffix(".mp4") == true
+        else { return }
+        nativeSubtitleTask?.cancel()
+        let generation = subtitleGeneration
+        let cues = subtitleCues
+        let offset = subtitleOffsetSeconds
+        nativeSubtitleTask = Task { @MainActor [weak self] in
+            // Mică așteptare: reglajele rapide de sincronizare se adună.
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard let self, !Task.isCancelled,
+                  self.subtitleGeneration == generation,
+                  self.channel?.favoriteKey == channel.favoriteKey
+            else { return }
+            await self.installNativeSubtitleComposition(
+                channel: channel, cues: cues, offset: offset,
+                generation: generation)
+        }
+    }
+
+    private func installNativeSubtitleComposition(
+        channel: Channel, cues: [SubtitleCue], offset: Double,
+        generation: Int) async {
+        guard let url = URL(string: channel.url) else { return }
+        var headers: [String: String] = [:]
+        if let userAgent = channel.userAgent, !userAgent.isEmpty {
+            headers["User-Agent"] = userAgent
+        }
+        if let referer = channel.referer, !referer.isEmpty {
+            headers["Referer"] = referer
+        }
+        let source = AVURLAsset(
+            url: url,
+            options: headers.isEmpty
+                ? nil : ["AVURLAssetHTTPHeaderFieldsKey": headers])
+        let vtt = WebVttWriter.make(cues: cues, offsetSeconds: offset)
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ampiptv-sub-\(channel.favoriteKey).vtt")
+        do {
+            try vtt.write(to: tempURL, atomically: true, encoding: .utf8)
+            let duration = try await source.load(.duration)
+            guard duration.isNumeric, duration.seconds > 0 else { return }
+            let composition = AVMutableComposition()
+            let range = CMTimeRange(start: .zero, duration: duration)
+            for mediaType in [AVMediaType.video, .audio, .text] {
+                let tracks = try await source.loadTracks(withMediaType: mediaType)
+                for track in tracks {
+                    guard let dst = composition.addMutableTrack(
+                        withMediaType: mediaType,
+                        preferredTrackID: kCMPersistentTrackID_Invalid)
+                    else { continue }
+                    try dst.insertTimeRange(range, of: track, at: .zero)
+                    if mediaType == .video {
+                        dst.preferredTransform = track.preferredTransform
+                    }
+                }
+            }
+            let subtitleAsset = AVURLAsset(url: tempURL)
+            let subtitleTracks = try await subtitleAsset
+                .loadTracks(withMediaType: .text)
+            guard let subtitleTrack = subtitleTracks.first,
+                  let dst = composition.addMutableTrack(
+                      withMediaType: .text,
+                      preferredTrackID: kCMPersistentTrackID_Invalid)
+            else { return }
+            let subtitleDuration = try await subtitleAsset.load(.duration)
+            let subtitleRange = CMTimeRange(
+                start: .zero,
+                duration: subtitleDuration.isNumeric
+                    ? min(subtitleDuration, duration) : duration)
+            try dst.insertTimeRange(subtitleRange, of: subtitleTrack, at: .zero)
+            guard subtitleGeneration == generation,
+                  self.channel?.favoriteKey == channel.favoriteKey,
+                  let player else { return }
+            let resumeAt = player.currentTime().seconds
+            let item = AVPlayerItem(asset: composition)
+            item.canUseNetworkResourcesForLiveStreamingWhilePaused = true
+            item.preferredForwardBufferDuration = 5
+            item.textStyleRules = [AVTextStyleRule(textMarkupAttributes: [
+                kCMTextMarkupAttribute_ForegroundColorARGB as String:
+                    [1, 1, 1, 1],
+                kCMTextMarkupAttribute_BackgroundColorARGB as String:
+                    [0.65, 0, 0, 0],
+            ])].compactMap { $0 }
+            playGeneration += 1
+            let itemGeneration = playGeneration
+            itemStartedAt = Date()
+            nativeExternalSubtitleActive = true
+            currentSubtitleText = nil
+            player.replaceCurrentItem(with: item)
+            observeItem(item, generation: itemGeneration)
+            if resumeAt.isFinite, resumeAt > 1 {
+                pendingSeekTarget = resumeAt
+            }
+            if wantsPlay { resume() }
+            scheduleLoadingTimeout(generation: itemGeneration)
+            await refreshTracks()
+            reassertSubtitleSelectionForPiP()
+            refreshPictureInPicture()
+        } catch {
+            // Fallback onest: overlay-ul din aplicație rămâne activ.
+            nativeExternalSubtitleActive = false
+            nativeExternalOptionIndex = nil
+            updateCurrentSubtitleText()
         }
     }
 
@@ -673,6 +872,7 @@ final class PlaybackController: NSObject, ObservableObject {
 
     private func updateCurrentSubtitleText() {
         guard externalSubtitleEnabled, hasExternalSubtitle,
+              !nativeExternalSubtitleActive,
               let player else {
             if currentSubtitleText != nil { currentSubtitleText = nil }
             return
@@ -764,6 +964,19 @@ final class PlaybackController: NSObject, ObservableObject {
         }
     }
 
+    /// Salvează poziția filmului pentru Continuă vizionarea.
+    func saveResumePositionNow() {
+        guard let channel, channel.section == .movies,
+              !channel.isVirtualChannel,
+              let duration = durationSeconds, duration > 0 else { return }
+        let position = player?.currentTime().seconds ?? currentTimeSeconds
+        guard position.isFinite else { return }
+        Store.shared.saveResumePosition(key: channel.favoriteKey,
+                                        position: position,
+                                        duration: duration)
+        lastResumeSaveAt = Date()
+    }
+
     /// Publică timpul curent (throttle ~0,5s) și durata, dacă există.
     private func updatePlaybackTimes() {
         guard let player else { return }
@@ -779,6 +992,11 @@ final class PlaybackController: NSObject, ObservableObject {
         let time = player.currentTime().seconds
         if time.isFinite, abs(time - currentTimeSeconds) >= 0.5 {
             currentTimeSeconds = time
+        }
+        if time.isFinite, channel?.section == .movies,
+           channel?.isVirtualChannel == false,
+           lastResumeSaveAt.map({ Date().timeIntervalSince($0) >= 5 }) ?? true {
+            saveResumePositionNow()
         }
         // Finalul efectiv al episodului virtual (genericul de final
         // sărit): trecem automat la episodul următor.
@@ -875,6 +1093,7 @@ final class PlaybackController: NSObject, ObservableObject {
     }
 
     func startPictureInPicture() {
+        reassertSubtitleSelectionForPiP()
         refreshPictureInPicture()
         guard let pipController,
               pipController.isPictureInPicturePossible,
@@ -1088,6 +1307,9 @@ final class PlaybackController: NSObject, ObservableObject {
         virtualQuickEndCount = nextCount
         switch action {
         case .stop:
+            if channel.section == .movies {
+                Store.shared.clearResumePosition(key: channel.favoriteKey)
+            }
             isPlaying = false
             updateNowPlaying()
         case .reloadNextEpisode:
@@ -1331,10 +1553,15 @@ final class PlaybackController: NSObject, ObservableObject {
             MPNowPlayingInfoPropertyPlaybackRate: (isPlaying || (wantsPlay && isBackgroundAudioActive)) ? 1.0 : 0.0,
             MPNowPlayingInfoPropertyIsLiveStream: channel.section == .live,
         ]
-        if let artworkImage {
-            let image = artworkImage
+        let image = artworkImage ?? Self.fallbackArtworkImage()
+        if let image {
             info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(
-                boundsSize: CGSize(width: 300, height: 300)) { _ in image }
+                boundsSize: CGSize(width: 600, height: 600)) { _ in image }
+        }
+        if let duration = durationSeconds, duration > 0 {
+            info[MPMediaItemPropertyPlaybackDuration] = duration
+            info[MPNowPlayingInfoPropertyElapsedPlaybackTime] =
+                currentTimeSeconds
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         MPNowPlayingInfoCenter.default().playbackState =
@@ -1342,8 +1569,59 @@ final class PlaybackController: NSObject, ObservableObject {
                 ? .playing : .paused
     }
 
+    /// Artwork mare pătrat: logo-ul canalului centrat pe fundal
+    /// albastru AMPIPTV, ca pe ecranul blocat să nu fie spațiu gol.
+    static func composedArtwork(from logo: UIImage) -> UIImage {
+        let size = CGSize(width: 600, height: 600)
+        return UIGraphicsImageRenderer(size: size).image { context in
+            let rect = CGRect(origin: .zero, size: size)
+            let colors = [UIColor(red: 0.02, green: 0.10, blue: 0.28, alpha: 1),
+                          UIColor(red: 0.01, green: 0.03, blue: 0.10, alpha: 1)]
+            if let gradient = CGGradient(
+                colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                colors: colors.map(\.cgColor) as CFArray,
+                locations: [0, 1]) {
+                context.cgContext.drawLinearGradient(
+                    gradient, start: .zero,
+                    end: CGPoint(x: size.width, y: size.height), options: [])
+            }
+            let maxSide: CGFloat = 460
+            let scale = min(maxSide / max(logo.size.width, 1),
+                            maxSide / max(logo.size.height, 1))
+            let drawn = CGSize(width: logo.size.width * scale,
+                               height: logo.size.height * scale)
+            logo.draw(in: CGRect(
+                x: (size.width - drawn.width) / 2,
+                y: (size.height - drawn.height) / 2,
+                width: drawn.width, height: drawn.height))
+            _ = rect
+        }
+    }
+
+    static func fallbackArtworkImage() -> UIImage? {
+        if let logo = UIImage(named: "LogoFull") {
+            return composedArtwork(from: logo)
+        }
+        // Fără asset (build local): triunghi de redare desenat.
+        let size = CGSize(width: 600, height: 600)
+        return UIGraphicsImageRenderer(size: size).image { context in
+            UIColor(red: 0.01, green: 0.05, blue: 0.16, alpha: 1)
+                .setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            let path = UIBezierPath()
+            path.move(to: CGPoint(x: 230, y: 180))
+            path.addLine(to: CGPoint(x: 230, y: 420))
+            path.addLine(to: CGPoint(x: 420, y: 300))
+            path.close()
+            UIColor(red: 0.37, green: 0.69, blue: 1, alpha: 1).setFill()
+            path.fill()
+        }
+    }
+
     private func loadArtwork(for channel: Channel) {
         guard let logo = channel.logo, let url = URL(string: logo) else {
+            artworkImage = Self.fallbackArtworkImage()
+            updateNowPlaying()
             return
         }
         let key = channel.favoriteKey
@@ -1352,7 +1630,7 @@ final class PlaybackController: NSObject, ObservableObject {
                   let image = UIImage(data: data) else { return }
             await MainActor.run {
                 guard let self, self.channel?.favoriteKey == key else { return }
-                self.artworkImage = image
+                self.artworkImage = Self.composedArtwork(from: image)
                 self.artworkChannelKey = key
                 self.updateNowPlaying()
             }
@@ -1691,14 +1969,18 @@ struct PlayerView: View {
         .confirmationDialog("Subtitrări", isPresented: $showSubtitlePicker,
                             titleVisibility: .visible) {
             Button("Fără subtitrare") { playback.selectSubtitle(nil) }
-            if playback.hasExternalSubtitle {
+            if playback.hasExternalSubtitle,
+               !playback.nativeExternalSubtitleActive {
                 Button(playback.externalSubtitleEnabled
                        ? "✓ Română" : "Română") {
                     playback.selectExternalSubtitle()
                 }
             }
             ForEach(playback.subtitleTracks) { track in
-                Button(playback.selectedSubtitleIndex == track.id
+                Button((playback.selectedSubtitleIndex == track.id
+                        || (playback.nativeExternalSubtitleActive
+                            && playback.externalSubtitleEnabled
+                            && track.label == "Română"))
                        ? "✓ \(track.label)" : track.label) {
                     playback.selectSubtitle(track.id)
                 }
@@ -2293,39 +2575,103 @@ struct PlayerView: View {
         }
     }
 
-    /// Controalele suprapuse peste video, toate legate la acțiuni reale.
+    /// Controalele suprapuse peste video, ca în macheta aprobată:
+    /// logo AMPIPTV + titlu sus, butoane de sticlă, play mare centrat
+    /// cu -10s/+10s, progres strălucitor jos. Toate acțiuni reale.
     private var controlsOverlay: some View {
         ZStack {
             LinearGradient(
-                colors: [Color.black.opacity(0.35), Color.clear,
-                         Color.black.opacity(0.45)],
+                colors: [Color.black.opacity(0.42), Color.clear,
+                         Color.black.opacity(0.52)],
                 startPoint: .top, endPoint: .bottom)
                 .allowsHitTesting(false)
             VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    AmpLogo(markSize: 20, wordmarkSize: 13)
+                        .allowsHitTesting(false)
+                    Spacer(minLength: 0)
+                    VStack(spacing: 1) {
+                        Text(channel.name)
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        Text(isLive ? overlayProgrammeText : channel.group)
+                            .font(.caption2)
+                            .foregroundStyle(Theme.silver)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    overlayCircleButton(
+                        app.isFavorite(channel) ? "heart.fill" : "heart",
+                        size: 38, label: "Favorite") {
+                        app.toggleFavorite(channel)
+                        showOverlayTemporarily()
+                    }
+                    overlayCircleButton(
+                        "captions.bubble", size: 38, label: "Subtitrări") {
+                        Task {
+                            await playback.refreshTracks()
+                            showSubtitlePicker = true
+                        }
+                    }
+                    if playback.isPictureInPicturePossible {
+                        overlayCircleButton(
+                            "pip.enter", size: 38,
+                            label: "Fereastră mică (Picture in Picture)") {
+                            playback.startPictureInPicture()
+                        }
+                    }
+                }
                 Spacer(minLength: 0)
-                HStack(spacing: 44) {
+                HStack(spacing: 30) {
                     if isLive {
                         overlayCircleButton(
-                            "backward.end.fill", size: 56,
+                            "backward.end.fill", size: 50,
                             label: "Canalul anterior",
                             enabled: siblingChannels.count > 1) {
                             switchChannel(offset: -1)
                         }
+                    } else {
                         overlayCircleButton(
-                            "forward.end.fill", size: 56,
+                            "gobackward.10", size: 50,
+                            label: "Înapoi 10 secunde") {
+                            playback.seek(by: -10)
+                            showOverlayTemporarily()
+                        }
+                    }
+                    Button {
+                        playback.togglePlayPause()
+                        showOverlayTemporarily()
+                    } label: {
+                        Image(systemName: playback.isPlaying
+                              ? "pause.fill" : "play.fill")
+                            .font(.system(size: 28, weight: .bold))
+                            .foregroundStyle(.white)
+                            .offset(x: playback.isPlaying ? 0 : 2)
+                            .frame(width: 72, height: 72)
+                            .background(Circle().fill(LinearGradient(
+                                colors: [Color(red: 0.25, green: 0.72, blue: 1.0),
+                                         Color(red: 0.02, green: 0.30, blue: 0.95)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing)))
+                            .overlay(Circle().stroke(Theme.silver.opacity(0.8),
+                                                     lineWidth: 1.5))
+                            .shadow(color: Theme.accent.opacity(0.65),
+                                    radius: 18, y: 4)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(playback.isPlaying ? "Pauză" : "Redă")
+                    if isLive {
+                        overlayCircleButton(
+                            "forward.end.fill", size: 50,
                             label: "Canalul următor",
                             enabled: siblingChannels.count > 1) {
                             switchChannel(offset: 1)
                         }
                     } else {
                         overlayCircleButton(
-                            "gobackward.10", size: 56,
-                            label: "Înapoi 10 secunde") {
-                            playback.seek(by: -10)
-                            showOverlayTemporarily()
-                        }
-                        overlayCircleButton(
-                            "goforward.10", size: 56,
+                            "goforward.10", size: 50,
                             label: "Înainte 10 secunde") {
                             playback.seek(by: 10)
                             showOverlayTemporarily()
@@ -2333,14 +2679,24 @@ struct PlayerView: View {
                     }
                 }
                 Spacer(minLength: 0)
-                HStack {
-                    Spacer()
+                progressArea
+                    .allowsHitTesting(false)
+                HStack(spacing: 10) {
+                    if !isLive, let duration = playback.durationSeconds,
+                       duration > 0 {
+                        Text("\(Self.formatDuration(playback.currentTimeSeconds)) / \(Self.formatDuration(duration))")
+                            .font(.caption.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(.white)
+                            .allowsHitTesting(false)
+                    }
+                    Spacer(minLength: 0)
                     overlayCircleButton(
-                        "arrow.up.left.and.arrow.down.right", size: 46,
+                        "arrow.up.left.and.arrow.down.right", size: 38,
                         label: "Ecran complet") {
                         enterFullscreen()
                     }
                 }
+                .padding(.top, 6)
             }
             .padding(12)
         }
@@ -2404,8 +2760,14 @@ struct PlayerView: View {
                 .font(.system(size: size * 0.42, weight: .semibold))
                 .foregroundStyle(Theme.textPrimary)
                 .frame(width: size, height: size)
-                .background(Circle().fill(Color.black.opacity(0.55)))
-                .overlay(Circle().stroke(Theme.silverBorder, lineWidth: 1))
+                .background(Circle().fill(Color.black.opacity(0.42)))
+                .overlay(Circle().stroke(
+                    LinearGradient(colors: [Theme.silver.opacity(0.65),
+                                            Theme.accent.opacity(0.3)],
+                                   startPoint: .topLeading,
+                                   endPoint: .bottomTrailing),
+                    lineWidth: 1))
+                .shadow(color: Color.black.opacity(0.45), radius: 8, y: 3)
                 .contentShape(Circle())
                 .padding(6)
         }
@@ -2728,8 +3090,11 @@ struct FullscreenPlayerView: View {
     @State private var hideTask: Task<Void, Never>?
     @State private var showSubtitlePicker = false
     @State private var showSubtitleSync = false
+    @State private var showSleepPicker = false
+    @State private var showVolume = false
     @State private var gestureLabel: String?
     @State private var gestureValue: Double = 0
+    @State private var gestureIsBrightness = false
     @State private var gestureStartVolume: Float?
     @State private var gestureStartBrightness: CGFloat?
 
@@ -2769,16 +3134,20 @@ struct FullscreenPlayerView: View {
                             })
             }
             if let gestureLabel {
-                VStack(spacing: 6) {
-                    Text(gestureLabel)
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(.white)
-                    ThinProgressBar(value: gestureValue, height: 4)
-                        .frame(width: 140)
+                HStack {
+                    if gestureIsBrightness {
+                        sideIndicator(icon: "sun.max.fill",
+                                      value: gestureValue,
+                                      label: gestureLabel)
+                        Spacer()
+                    } else {
+                        Spacer()
+                        sideIndicator(icon: "speaker.wave.2.fill",
+                                      value: gestureValue,
+                                      label: gestureLabel)
+                    }
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(Capsule().fill(Color.black.opacity(0.65)))
+                .padding(.horizontal, 18)
                 .allowsHitTesting(false)
             }
             if playback.isLoadingStream,
@@ -2832,14 +3201,18 @@ struct FullscreenPlayerView: View {
         .confirmationDialog("Subtitrări", isPresented: $showSubtitlePicker,
                             titleVisibility: .visible) {
             Button("Fără subtitrare") { playback.selectSubtitle(nil) }
-            if playback.hasExternalSubtitle {
+            if playback.hasExternalSubtitle,
+               !playback.nativeExternalSubtitleActive {
                 Button(playback.externalSubtitleEnabled
                        ? "✓ Română" : "Română") {
                     playback.selectExternalSubtitle()
                 }
             }
             ForEach(playback.subtitleTracks) { track in
-                Button(playback.selectedSubtitleIndex == track.id
+                Button((playback.selectedSubtitleIndex == track.id
+                        || (playback.nativeExternalSubtitleActive
+                            && playback.externalSubtitleEnabled
+                            && track.label == "Română"))
                        ? "✓ \(track.label)" : track.label) {
                     playback.selectSubtitle(track.id)
                 }
@@ -2853,41 +3226,133 @@ struct FullscreenPlayerView: View {
         .sheet(isPresented: $showSubtitleSync) {
             SubtitleSyncSheet(playback: playback)
         }
+        .confirmationDialog("Timer de somn", isPresented: $showSleepPicker,
+                            titleVisibility: .visible) {
+            Button("15 minute") { playback.setSleepTimer(minutes: 15) }
+            Button("30 de minute") { playback.setSleepTimer(minutes: 30) }
+            Button("60 de minute") { playback.setSleepTimer(minutes: 60) }
+            if playback.sleepTimerLabel != nil {
+                Button("Anulează timerul", role: .destructive) {
+                    playback.setSleepTimer(minutes: nil)
+                }
+            }
+            Button("Închide", role: .cancel) {}
+        } message: {
+            Text("Redarea se oprește singură, chiar și cu ecranul stins.")
+        }
+    }
+
+    private func sideIndicator(icon: String, value: Double,
+                               label: String) -> some View {
+        VStack(spacing: 8) {
+            Image(systemName: icon)
+                .font(.caption.weight(.bold)).foregroundStyle(.white)
+            ZStack(alignment: .bottom) {
+                Capsule().fill(Color.white.opacity(0.25))
+                    .frame(width: 7, height: 130)
+                Capsule().fill(Theme.accentGradient)
+                    .frame(width: 7, height: 130 * CGFloat(min(1, max(0, value))))
+            }
+            Text(label).font(.caption2.weight(.bold)).foregroundStyle(.white)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 12)
+        .background(Capsule().fill(Color.black.opacity(0.45)))
+        .overlay(Capsule().stroke(Theme.silverBorder, lineWidth: 1))
+        .shadow(color: Theme.accent.opacity(0.35), radius: 10, y: 3)
+    }
+
+    private func glassChip(icon: String, title: String,
+                           action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 16).padding(.vertical, 10)
+                .background(Capsule().fill(Color.black.opacity(0.45)))
+                .overlay(Capsule().stroke(
+                    LinearGradient(colors: [Theme.silver.opacity(0.6),
+                                            Theme.accent.opacity(0.35)],
+                                   startPoint: .topLeading,
+                                   endPoint: .bottomTrailing),
+                    lineWidth: 1))
+                .shadow(color: Color.black.opacity(0.45), radius: 8, y: 3)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+    }
+
+    private static func clock(_ seconds: Double) -> String {
+        let total = max(0, Int(seconds.rounded()))
+        if total >= 3600 {
+            return String(format: "%d:%02d:%02d", total / 3600,
+                          (total % 3600) / 60, total % 60)
+        }
+        return String(format: "%d:%02d", total / 60, total % 60)
     }
 
     private var controls: some View {
         ZStack {
             LinearGradient(
-                colors: [Color.black.opacity(0.5), Color.clear,
-                         Color.black.opacity(0.5)],
+                colors: [Color.black.opacity(0.45), Color.clear,
+                         Color.black.opacity(0.55)],
                 startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
+            // Indicatori slim laterali, ca în machetă.
+            HStack {
+                sideIndicator(icon: "sun.max.fill",
+                              value: Double(UIScreen.main.brightness),
+                              label: "\(Int(UIScreen.main.brightness * 100))%")
+                Spacer()
+                sideIndicator(icon: "speaker.wave.2.fill",
+                              value: Double(playback.isMuted ? 0 : playback.volume),
+                              label: "\(Int((playback.isMuted ? 0 : playback.volume) * 100))%")
+            }
+            .padding(.horizontal, 14)
+            .allowsHitTesting(false)
+            .opacity(0.85)
             VStack(spacing: 0) {
                 HStack(alignment: .top, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
+                    controlButton("chevron.left",
+                                  label: "Ieși din ecran complet") { onExit() }
+                    AmpLogo(markSize: 26, wordmarkSize: 16)
+                        .padding(.top, 8)
+                        .allowsHitTesting(false)
+                    Spacer(minLength: 0)
+                    VStack(spacing: 2) {
                         Text(channel.name)
                             .font(.headline)
-                            .foregroundStyle(Theme.textPrimary)
+                            .foregroundStyle(.white)
                             .lineLimit(1)
-                        Text(programmeText)
+                            .shadow(color: .black.opacity(0.7), radius: 4, y: 1)
+                        Text(channel.section == .live
+                             ? programmeText : channel.group)
                             .font(.caption)
                             .foregroundStyle(Theme.silver)
                             .lineLimit(1)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(Theme.background.opacity(0.72)))
-                    .allowsHitTesting(false)
+                    .frame(maxWidth: 420)
                     Spacer(minLength: 0)
-                    controlButton("arrow.down.right.and.arrow.up.left",
-                                  label: "Ieși din ecran complet") { onExit() }
+                    controlButton(app.isFavorite(channel)
+                                  ? "heart.fill" : "heart",
+                                  label: "Favorite") {
+                        app.toggleFavorite(channel)
+                        showControlsTemporarily()
+                    }
+                    controlButton("captions.bubble", label: "Subtitrări") {
+                        Task {
+                            await playback.refreshTracks()
+                            showSubtitlePicker = true
+                        }
+                    }
+                    if playback.isPictureInPicturePossible {
+                        controlButton("pip.enter",
+                                      label: "Fereastră mică (Picture in Picture)") {
+                            playback.startPictureInPicture()
+                        }
+                    }
                 }
                 Spacer(minLength: 0)
-                // Aceleași controale mari, centrate, ca pe ecranul mic:
-                // −10s, pauză/redare, +10s la filme.
                 HStack(spacing: 36) {
                     if channel.section != .live {
                         controlButton("gobackward.10",
@@ -2902,14 +3367,23 @@ struct FullscreenPlayerView: View {
                     } label: {
                         Image(systemName: playback.isPlaying
                               ? "pause.fill" : "play.fill")
-                            .font(.system(size: 34, weight: .bold))
-                            .foregroundStyle(Theme.onAccent)
+                            .font(.system(size: 36, weight: .bold))
+                            .foregroundStyle(.white)
                             .offset(x: playback.isPlaying ? 0 : 3)
-                            .frame(width: 84, height: 84)
-                            .background(Circle().fill(Theme.accentGradient))
-                            .overlay(Circle().stroke(Theme.silver, lineWidth: 1.5))
+                            .frame(width: 92, height: 92)
+                            .background(Circle().fill(LinearGradient(
+                                colors: [Color(red: 0.25, green: 0.72, blue: 1.0),
+                                         Color(red: 0.02, green: 0.30, blue: 0.95)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing)))
+                            .overlay(Circle().stroke(Theme.silver.opacity(0.8),
+                                                     lineWidth: 1.5))
+                            .overlay(Circle().stroke(Theme.accent.opacity(0.35),
+                                                     lineWidth: 6)
+                                .padding(-7))
+                            .shadow(color: Theme.accent.opacity(0.7),
+                                    radius: 24, y: 5)
                             .contentShape(Circle())
-                            .padding(6)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(playback.isPlaying ? "Pauză" : "Redă")
@@ -2922,47 +3396,58 @@ struct FullscreenPlayerView: View {
                     }
                 }
                 Spacer(minLength: 0)
-                VolumeControlView(playback: playback, onVideo: true)
-                    .frame(maxWidth: 420)
-                    .padding(.bottom, 10)
-                HStack(spacing: 18) {
-                    if !playback.isLoadingStream,
-                       let duration = playback.durationSeconds, duration > 0,
-                       channel.section != .live {
-                        Text("\(Int(playback.currentTimeSeconds / 60)):"
-                             + String(format: "%02d",
-                                      Int(playback.currentTimeSeconds) % 60))
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(Theme.silver)
+                if showVolume {
+                    VolumeControlView(playback: playback, onVideo: true)
+                        .frame(maxWidth: 420)
+                        .padding(.bottom, 8)
+                }
+                if channel.section != .live,
+                   let duration = playback.durationSeconds, duration > 0 {
+                    ThinProgressBar(
+                        value: playback.currentTimeSeconds / duration,
+                        height: 5)
+                        .allowsHitTesting(false)
+                        .padding(.bottom, 8)
+                }
+                HStack(spacing: 12) {
+                    if channel.section != .live,
+                       let duration = playback.durationSeconds, duration > 0 {
+                        Text("\(Self.clock(playback.currentTimeSeconds)) / \(Self.clock(duration))")
+                            .font(.subheadline.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(.white)
                             .allowsHitTesting(false)
-                        ThinProgressBar(
-                            value: playback.currentTimeSeconds / duration,
-                            height: 5)
+                    } else {
+                        Text(programmeText)
+                            .font(.caption)
+                            .foregroundStyle(Theme.silver)
+                            .lineLimit(1)
                             .allowsHitTesting(false)
                     }
                     Spacer(minLength: 0)
-                    controlButton("captions.bubble", label: "Subtitrări") {
+                    glassChip(icon: "captions.bubble", title: "Subtitrări") {
                         Task {
                             await playback.refreshTracks()
                             showSubtitlePicker = true
                         }
                     }
-                    if playback.hasExternalSubtitle {
-                        controlButton("timer",
-                                      label: "Sincronizare traducere") {
-                            showSubtitleSync = true
-                        }
+                    glassChip(icon: "speaker.wave.2.fill", title: "Volum") {
+                        showVolume.toggle()
+                        showControlsTemporarily()
                     }
-                    if playback.isPictureInPicturePossible {
-                        controlButton("pip.enter",
-                                      label: "Fereastră mică (Picture in Picture)") {
-                            playback.startPictureInPicture()
+                    glassChip(icon: "moon.zzz.fill",
+                              title: playback.sleepTimerLabel
+                                  .map { "Timer \($0)" } ?? "Timer") {
+                        showSleepPicker = true
+                    }
+                    if playback.hasExternalSubtitle {
+                        glassChip(icon: "timer", title: "Sincronizare") {
+                            showSubtitleSync = true
                         }
                     }
                 }
             }
-            .padding(.horizontal, 24)
-            .padding(.vertical, 18)
+            .padding(.horizontal, 64)
+            .padding(.vertical, 16)
         }
     }
 
@@ -2970,11 +3455,17 @@ struct FullscreenPlayerView: View {
                                action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: systemImage)
-                .font(.title2)
-                .foregroundStyle(Theme.textPrimary)
-                .frame(width: 64, height: 64)
-                .background(Circle().fill(Theme.background.opacity(0.72)))
-                .overlay(Circle().stroke(Theme.silverBorder, lineWidth: 1))
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(.white)
+                .frame(width: 52, height: 52)
+                .background(Circle().fill(Color.black.opacity(0.42)))
+                .overlay(Circle().stroke(
+                    LinearGradient(colors: [Theme.silver.opacity(0.65),
+                                            Theme.accent.opacity(0.3)],
+                                   startPoint: .topLeading,
+                                   endPoint: .bottomTrailing),
+                    lineWidth: 1))
+                .shadow(color: Color.black.opacity(0.45), radius: 8, y: 3)
                 .contentShape(Circle())
                 .padding(6)
         }
@@ -2996,7 +3487,8 @@ struct FullscreenPlayerView: View {
             let newValue = min(1, max(0.05,
                 Double(gestureStartBrightness ?? 0.5) + delta))
             UIScreen.main.brightness = CGFloat(newValue)
-            gestureLabel = "Luminozitate \(Int(newValue * 100))%"
+            gestureLabel = "\(Int(newValue * 100))%"
+            gestureIsBrightness = true
             gestureValue = newValue
         } else {
             if gestureStartVolume == nil {
@@ -3005,7 +3497,8 @@ struct FullscreenPlayerView: View {
             let newValue = min(1, max(0,
                 Double(gestureStartVolume ?? 1) + delta))
             playback.setVolume(Float(newValue))
-            gestureLabel = "Volum \(Int(newValue * 100))%"
+            gestureLabel = "\(Int(newValue * 100))%"
+            gestureIsBrightness = false
             gestureValue = newValue
         }
     }

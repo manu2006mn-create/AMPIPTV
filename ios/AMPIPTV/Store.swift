@@ -7,6 +7,34 @@ struct WatchRecord: Codable {
     var lastPlayed: Date
 }
 
+/// Poziția salvată pentru „Continuă vizionarea” (filme/titluri VOD).
+struct ResumeRecord: Codable, Equatable {
+    var positionSeconds: Double
+    var durationSeconds: Double
+    var updatedAt: Date
+    var progress: Double {
+        durationSeconds > 0 ? min(1, max(0, positionSeconds / durationSeconds)) : 0
+    }
+}
+
+/// Reguli pure pentru reluare: salvăm doar după 30s, ștergem la
+/// final (>95% sau ultimele 60s = generic), reluăm puțin înainte
+/// ca să nu pierdem contextul.
+enum ResumePolicy {
+    static func shouldSave(position: Double, duration: Double) -> Bool {
+        guard position.isFinite, duration.isFinite, duration > 0 else { return false }
+        return position >= 30 && !isFinished(position: position, duration: duration)
+    }
+    static func isFinished(position: Double, duration: Double) -> Bool {
+        guard position.isFinite, duration.isFinite, duration > 0 else { return false }
+        return position / duration >= 0.95 || duration - position <= 60
+    }
+    static func resumeTarget(position: Double, duration: Double) -> Double? {
+        guard shouldSave(position: position, duration: duration) else { return nil }
+        return max(0, position - 5)
+    }
+}
+
 /// Stocare locală: identitatea dispozitivului, e-mailul, aprobarea,
 /// favoritele, istoricul de vizionare și playlisturile (fișiere private
 /// în Documents). Cheia dispozitivului stă în Keychain; restul în
@@ -22,6 +50,7 @@ final class Store {
         static let approved = "approved"
         static let favorites = "favorites"
         static let watchHistory = "watch_history"
+        static let resumePositions = "resume_positions"
         static let customPlaylistActive = "custom_playlist_active"
         static let customPlaylistName = "custom_playlist_name"
         static let epgSource = "epg_source"
@@ -165,6 +194,44 @@ final class Store {
             defaults.set(data, forKey: Keys.watchHistory)
         }
         return history
+    }
+
+    // MARK: - Continuă vizionarea (poziții filme)
+
+    func resumePositions() -> [String: ResumeRecord] {
+        guard let data = defaults.data(forKey: Keys.resumePositions),
+              let decoded = try? JSONDecoder().decode(
+                [String: ResumeRecord].self, from: data) else { return [:] }
+        return decoded
+    }
+
+    func resumeRecord(forKey key: String) -> ResumeRecord? {
+        resumePositions()[key]
+    }
+
+    /// Salvează poziția sau o șterge dacă filmul e terminat.
+    func saveResumePosition(key: String, position: Double, duration: Double) {
+        var all = resumePositions()
+        if ResumePolicy.isFinished(position: position, duration: duration) {
+            all.removeValue(forKey: key)
+        } else if ResumePolicy.shouldSave(position: position, duration: duration) {
+            all[key] = ResumeRecord(positionSeconds: position,
+                                    durationSeconds: duration,
+                                    updatedAt: Date())
+        } else {
+            return
+        }
+        if let data = try? JSONEncoder().encode(all) {
+            defaults.set(data, forKey: Keys.resumePositions)
+        }
+    }
+
+    func clearResumePosition(key: String) {
+        var all = resumePositions()
+        guard all.removeValue(forKey: key) != nil else { return }
+        if let data = try? JSONEncoder().encode(all) {
+            defaults.set(data, forKey: Keys.resumePositions)
+        }
     }
 
     // MARK: - Favorite

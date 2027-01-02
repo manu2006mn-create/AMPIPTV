@@ -117,7 +117,13 @@ struct HomeView: View {
                             .font(.caption)
                             .foregroundStyle(Theme.silver)
                             .lineLimit(1)
-                        if let programme = app.nowProgramme(for: channel) {
+                        if let record = Store.shared.resumeRecord(
+                            forKey: channel.favoriteKey) {
+                            ThinProgressBar(value: record.progress, height: 5)
+                            Text("Ai rămas la \(Int(record.progress * 100))%")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(Theme.accent)
+                        } else if let programme = app.nowProgramme(for: channel) {
                             ThinProgressBar(
                                 value: programme.progress(Date()), height: 4)
                         }
@@ -307,6 +313,22 @@ struct HomeView: View {
                                         .clipped()
                                         .clipShape(RoundedRectangle(
                                             cornerRadius: 12))
+                                        .overlay(alignment: .bottom) {
+                                            if let record = Store.shared
+                                                .resumeRecord(
+                                                    forKey: channel.favoriteKey) {
+                                                ThinProgressBar(
+                                                    value: record.progress,
+                                                    height: 5)
+                                                    .padding(6)
+                                            }
+                                        }
+                                        .overlay(RoundedRectangle(
+                                            cornerRadius: 12)
+                                            .stroke(Theme.silverBorder,
+                                                    lineWidth: 1))
+                                        .shadow(color: Color.black.opacity(0.45),
+                                                radius: 10, y: 5)
                                         Text(channel.name)
                                             .font(.caption.weight(.semibold))
                                             .foregroundStyle(Theme.textPrimary)
@@ -557,6 +579,12 @@ struct GroupChannelsView: View {
     let openRoute: (Route) -> Void
     @State private var searchText = ""
 
+    private var isPosterGroup: Bool {
+        section == .movies
+            || channels.contains { $0.section == .movies }
+            || ["Filme", "Desene Animate", "Desene"].contains(groupName)
+    }
+
     private var channels: [Channel] {
         let all = app.channels(inGroup: groupName, section: section)
         guard !searchText.isEmpty else { return all }
@@ -600,6 +628,20 @@ struct GroupChannelsView: View {
                             message: searchText.isEmpty
                                 ? "Grupul este gol."
                                 : "Niciun canal cu acest nume în grup.")
+                    } else if isPosterGroup {
+                        // Perete de postere 3D pentru Filme/Desene.
+                        LazyVGrid(
+                            columns: [GridItem(.flexible(), spacing: 14),
+                                      GridItem(.flexible(), spacing: 14),
+                                      GridItem(.flexible(), spacing: 14)],
+                            spacing: 18) {
+                            ForEach(channels) { channel in
+                                PosterCard(channel: channel) {
+                                    openRoute(.player(channel))
+                                }
+                            }
+                        }
+                        .padding(.top, 4)
                     } else {
                         LazyVStack(spacing: 0) {
                             ForEach(channels) { channel in
@@ -616,5 +658,81 @@ struct GroupChannelsView: View {
             }
         }
         .navigationBarHidden(true)
+    }
+}
+
+/// Card poster 3D pentru peretele Filme/Desene: poster mare,
+/// adâncime de sticlă, titlu sub poster, progres Continuă vizionarea,
+/// inimă de favorite.
+struct PosterCard: View {
+    @EnvironmentObject var app: AppState
+    let channel: Channel
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 7) {
+                ZStack(alignment: .topTrailing) {
+                    AsyncImage(url: channel.logo.flatMap(URL.init(string:))) { phase in
+                        if let image = phase.image {
+                            image.resizable().scaledToFill()
+                        } else {
+                            ZStack {
+                                LinearGradient(
+                                    colors: [Theme.surface, Theme.surfaceDeep],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing)
+                                Image(systemName: "film")
+                                    .font(.title)
+                                    .foregroundStyle(Theme.silver)
+                            }
+                        }
+                    }
+                    .aspectRatio(2 / 3, contentMode: .fit)
+                    .clipped()
+                    .clipShape(RoundedRectangle(cornerRadius: 14,
+                                                style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 14,
+                                              style: .continuous)
+                        .stroke(LinearGradient(
+                            colors: [Theme.silver.opacity(0.55),
+                                     Theme.accent.opacity(0.2)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing), lineWidth: 1))
+                    .overlay(alignment: .bottom) {
+                        if let record = Store.shared.resumeRecord(
+                            forKey: channel.favoriteKey) {
+                            ThinProgressBar(value: record.progress, height: 5)
+                                .padding(7)
+                        }
+                    }
+                    .shadow(color: Color.black.opacity(0.55), radius: 12, y: 6)
+                    .shadow(color: Theme.accent.opacity(0.14), radius: 14, y: 2)
+                    if app.isFavorite(channel) {
+                        Image(systemName: "heart.fill")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.white)
+                            .padding(6)
+                            .background(Circle().fill(Theme.accent.opacity(0.85)))
+                            .padding(6)
+                    }
+                }
+                Text(channel.name)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.textPrimary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                if let record = Store.shared.resumeRecord(
+                    forKey: channel.favoriteKey) {
+                    Text("Continuă · \(Int(record.progress * 100))%")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Theme.accent)
+                        .lineLimit(1)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(channel.name)
     }
 }
