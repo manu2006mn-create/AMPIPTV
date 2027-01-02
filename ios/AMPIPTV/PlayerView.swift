@@ -42,6 +42,7 @@ final class PlaybackController: NSObject, ObservableObject {
     /// pentru că redarea audio ține aplicația activă în fundal.
     @Published private(set) var sleepTimerEndDate: Date?
     @Published private(set) var sleepTimerRemainingSeconds: Int?
+    @Published private(set) var sleepTimerMinutes: Int?
     @Published private(set) var isPictureInPictureActive = false
     @Published private(set) var isPictureInPicturePossible = false
     /// Pistele din stream: subtitrări (legible) și audio (audible).
@@ -287,8 +288,10 @@ final class PlaybackController: NSObject, ObservableObject {
         guard let minutes, minutes > 0 else {
             sleepTimerEndDate = nil
             sleepTimerRemainingSeconds = nil
+            sleepTimerMinutes = nil
             return
         }
+        sleepTimerMinutes = minutes
         let end = Date().addingTimeInterval(Double(minutes) * 60)
         sleepTimerEndDate = end
         sleepTimerRemainingSeconds = minutes * 60
@@ -301,6 +304,7 @@ final class PlaybackController: NSObject, ObservableObject {
                 if remaining <= 0 {
                     self.sleepTimerEndDate = nil
                     self.sleepTimerRemainingSeconds = nil
+                    self.sleepTimerMinutes = nil
                     self.sleepTimerTask = nil
                     self.pause()
                     return
@@ -1604,6 +1608,7 @@ struct PlayerView: View {
     @State private var isFullscreen = false
     @State private var gestureLabel: String?
     @State private var gestureValue: Double = 0
+    @State private var gestureIsBrightness = false
     @State private var gestureStartVolume: Float?
     @State private var gestureStartBrightness: CGFloat?
     @State private var gestureHideTask: Task<Void, Never>?
@@ -1648,6 +1653,7 @@ struct PlayerView: View {
                     bigPlayButton
                     progressBlock
                     mainControls
+                    sleepTimerChips
                     screenOffIndicator
                     if playback.sleepTimerLabel != nil {
                         sleepTimerRow
@@ -1864,12 +1870,18 @@ struct PlayerView: View {
                     .foregroundStyle(.white)
                     .offset(x: playback.isPlaying && isCurrentPlayback ? 0 : 3)
                     .frame(width: 88, height: 88)
-                    .background(Circle().fill(
-                        Color(red: 0.05, green: 0.45, blue: 0.95)))
-                    .overlay(Circle().stroke(Theme.silver.opacity(0.7),
+                    .background(Circle().fill(LinearGradient(
+                        colors: [Color(red: 0.25, green: 0.72, blue: 1.0),
+                                 Color(red: 0.02, green: 0.30, blue: 0.95)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing)))
+                    .overlay(Circle().stroke(Theme.silver.opacity(0.75),
                                              lineWidth: 1.5))
-                    .shadow(color: Theme.accent.opacity(0.55),
-                            radius: 18, y: 4)
+                    .overlay(Circle().stroke(Theme.accent.opacity(0.35),
+                                             lineWidth: 6)
+                        .padding(-7))
+                    .shadow(color: Theme.accent.opacity(0.65),
+                            radius: 22, y: 5)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(playback.isPlaying ? "Pauză" : "Redă")
@@ -1927,8 +1939,17 @@ struct PlayerView: View {
                     .font(.title3)
                     .foregroundStyle(tint)
                     .frame(width: 58, height: 58)
-                    .background(Circle().fill(Theme.pill))
-                    .overlay(Circle().stroke(Theme.silverBorder, lineWidth: 1))
+                    .background(Circle().fill(LinearGradient(
+                        colors: [Theme.surface, Theme.surfaceDeep],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing)))
+                    .overlay(Circle().stroke(LinearGradient(
+                        colors: [Theme.silver.opacity(0.5),
+                                  Theme.accent.opacity(0.18)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing), lineWidth: 1))
+                    .shadow(color: Color.black.opacity(0.45),
+                            radius: 10, y: 5)
                 Text(label)
                     .font(.caption)
                     .foregroundStyle(Theme.silver)
@@ -1953,6 +1974,49 @@ struct PlayerView: View {
                 .background(Capsule().fill(Theme.surfaceMuted))
                 .overlay(Capsule().stroke(Theme.silverBorder, lineWidth: 1))
             Spacer()
+        }
+    }
+
+    private var sleepTimerChips: some View {
+        VStack(spacing: 10) {
+            Text("Cronometru de somn")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Theme.silver)
+            HStack(spacing: 10) {
+                ForEach([15, 30, 60], id: \.self) { minutes in
+                    let selected = playback.sleepTimerMinutes == minutes
+                    Button {
+                        playback.setSleepTimer(
+                            minutes: selected ? nil : minutes)
+                    } label: {
+                        Text("\(minutes) min")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(selected ? .white : Theme.silver)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 11)
+                            .background(Capsule().fill(selected
+                                ? LinearGradient(
+                                    colors: [Color(red: 0.10, green: 0.62, blue: 1.0),
+                                             Color(red: 0.03, green: 0.32, blue: 0.92)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing)
+                                : LinearGradient(
+                                    colors: [Theme.surface, Theme.surfaceMuted],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing)))
+                            .overlay(Capsule().stroke(
+                                selected ? Theme.silver.opacity(0.55)
+                                    : Theme.silverBorder, lineWidth: 1))
+                            .shadow(color: selected
+                                    ? Theme.accent.opacity(0.45) : .clear,
+                                    radius: 10, y: 3)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(
+                        "Timer de somn \(minutes) minute")
+                    .accessibilityAddTraits(selected ? [.isSelected] : [])
+                }
+            }
         }
     }
 
@@ -2035,19 +2099,29 @@ struct PlayerView: View {
                     .allowsHitTesting(false)
             }
         }
-        .overlay(alignment: .top) {
+        .overlay(alignment: gestureIsBrightness ? .leading : .trailing) {
             if let gestureLabel {
-                VStack(spacing: 6) {
-                    Text(gestureLabel)
+                VStack(spacing: 8) {
+                    Image(systemName: gestureIsBrightness
+                          ? "sun.max.fill" : "speaker.wave.2.fill")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(.white)
-                    ThinProgressBar(value: gestureValue, height: 4)
-                        .frame(width: 120)
+                    ZStack(alignment: .bottom) {
+                        Capsule().fill(Color.white.opacity(0.25))
+                            .frame(width: 7, height: 110)
+                        Capsule().fill(Theme.accentGradient)
+                            .frame(width: 7,
+                                   height: 110 * CGFloat(gestureValue))
+                    }
+                    Text(gestureLabel)
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.white)
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(Capsule().fill(Color.black.opacity(0.65)))
-                .padding(.top, 12)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 12)
+                .background(Capsule().fill(Color.black.opacity(0.55)))
+                .overlay(Capsule().stroke(Theme.silverBorder, lineWidth: 1))
+                .padding(.horizontal, 10)
                 .allowsHitTesting(false)
                 .transition(.opacity)
             }
@@ -2159,7 +2233,15 @@ struct PlayerView: View {
                            startPoint: .topLeading,
                            endPoint: .bottomTrailing)
             VStack(spacing: 14) {
-                ChannelLogo(channel: channel, size: 104, circular: true)
+                ChannelLogo(channel: channel, size: 118, circular: true)
+                    .overlay(Circle().stroke(LinearGradient(
+                        colors: [Theme.silver, Theme.accent,
+                                 Theme.silver.opacity(0.35)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing), lineWidth: 3)
+                        .padding(-6))
+                    .shadow(color: Theme.accent.opacity(0.5),
+                            radius: 24, y: 6)
                 EqualizerBarsView(isPlaying: playback.isPlaying)
             }
         }
@@ -2181,7 +2263,8 @@ struct PlayerView: View {
             let newValue = min(1, max(0.05,
                 Double(gestureStartBrightness ?? 0.5) + delta))
             UIScreen.main.brightness = CGFloat(newValue)
-            gestureLabel = "Luminozitate \(Int(newValue * 100))%"
+            gestureLabel = "\(Int(newValue * 100))%"
+            gestureIsBrightness = true
             gestureValue = newValue
         } else {
             if gestureStartVolume == nil {
@@ -2190,7 +2273,8 @@ struct PlayerView: View {
             let newValue = min(1, max(0,
                 Double(gestureStartVolume ?? 1) + delta))
             playback.setVolume(Float(newValue))
-            gestureLabel = "Volum \(Int(newValue * 100))%"
+            gestureLabel = "\(Int(newValue * 100))%"
+            gestureIsBrightness = false
             gestureValue = newValue
         }
         gestureHideTask?.cancel()
@@ -3017,13 +3101,8 @@ struct MiniPlayerView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .background(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .fill(Theme.pill.opacity(0.97)))
-            .overlay(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .stroke(Theme.silverBorder, lineWidth: 1))
-            .shadow(color: Color.black.opacity(0.5), radius: 16, y: 6)
+            .glassCard(cornerRadius: 22)
+            .shadow(color: Theme.accent.opacity(0.18), radius: 18, y: 3)
         }
     }
 

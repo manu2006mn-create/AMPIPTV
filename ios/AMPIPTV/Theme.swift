@@ -53,7 +53,56 @@ enum SettingsKeys {
 /// Fundal albastru-negru, folosit pe toate ecranele.
 struct AppBackground: View {
     var body: some View {
-        Theme.backgroundGradient.ignoresSafeArea()
+        ZStack {
+            Theme.backgroundGradient
+            // Halouri statice, ieftine: adâncime 3D fără animații grele.
+            Circle()
+                .fill(Theme.accent.opacity(0.13))
+                .frame(width: 340, height: 340)
+                .blur(radius: 70)
+                .offset(x: -150, y: -320)
+            Circle()
+                .fill(Color(red: 0.25, green: 0.15, blue: 0.65)
+                    .opacity(0.12))
+                .frame(width: 300, height: 300)
+                .blur(radius: 80)
+                .offset(x: 170, y: 330)
+        }
+        .ignoresSafeArea()
+    }
+}
+
+/// Sticlă stratificată: gradient argintiu-albastru, contur luminos
+/// sus, umbră moale — aspectul „3D din viitor” cerut de Manu.
+struct GlassCardModifier: ViewModifier {
+    var cornerRadius: CGFloat = 18
+    func body(content: Content) -> some View {
+        content
+            .background(
+                RoundedRectangle(cornerRadius: cornerRadius,
+                                 style: .continuous)
+                    .fill(LinearGradient(
+                        colors: [Theme.surface.opacity(0.96),
+                                 Theme.surfaceMuted.opacity(0.92)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing)))
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius,
+                                 style: .continuous)
+                    .stroke(LinearGradient(
+                        colors: [Theme.silver.opacity(0.45),
+                                 Theme.accent.opacity(0.18),
+                                 Theme.silver.opacity(0.08)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing), lineWidth: 1))
+            .shadow(color: Color.black.opacity(0.45), radius: 14, y: 7)
+            .shadow(color: Theme.accent.opacity(0.10), radius: 18, y: 2)
+    }
+}
+
+extension View {
+    func glassCard(cornerRadius: CGFloat = 18) -> some View {
+        modifier(GlassCardModifier(cornerRadius: cornerRadius))
     }
 }
 
@@ -502,10 +551,7 @@ struct LiveChannelCard: View {
             }
         }
         .padding(14)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous)
-            .fill(Theme.surfaceMuted.opacity(0.92)))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
-            .stroke(Theme.silverBorder, lineWidth: 1))
+        .glassCard(cornerRadius: 18)
     }
 }
 

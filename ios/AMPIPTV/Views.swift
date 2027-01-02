@@ -396,11 +396,19 @@ struct MainTabView: View {
         .padding(.vertical, 8)
         .background(
             RoundedRectangle(cornerRadius: 32, style: .continuous)
-                .fill(Theme.pill.opacity(0.98)))
+                .fill(LinearGradient(
+                    colors: [Theme.pill.opacity(0.98),
+                             Theme.surfaceDeep.opacity(0.97)],
+                    startPoint: .top, endPoint: .bottom)))
         .overlay(
             RoundedRectangle(cornerRadius: 32, style: .continuous)
-                .stroke(Theme.silverBorder, lineWidth: 1))
-        .shadow(color: Color.black.opacity(0.5), radius: 16, y: 6)
+                .stroke(LinearGradient(
+                    colors: [Theme.silver.opacity(0.45),
+                              Theme.accent.opacity(0.15)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing), lineWidth: 1))
+        .shadow(color: Color.black.opacity(0.55), radius: 18, y: 8)
+        .shadow(color: Theme.accent.opacity(0.14), radius: 20, y: 2)
     }
 
     private func tabButton(_ tab: AppTab) -> some View {
@@ -420,7 +428,17 @@ struct MainTabView: View {
             .padding(.vertical, 7)
             .background(
                 RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .fill(selected ? Color(red: 0.05, green: 0.45, blue: 0.95) : Color.clear))
+                    .fill(selected
+                          ? LinearGradient(
+                            colors: [Color(red: 0.10, green: 0.62, blue: 1.0),
+                                     Color(red: 0.03, green: 0.32, blue: 0.92)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing)
+                          : LinearGradient(colors: [.clear, .clear],
+                                           startPoint: .top,
+                                           endPoint: .bottom)))
+            .shadow(color: selected ? Theme.accent.opacity(0.5) : .clear,
+                    radius: 10, y: 3)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

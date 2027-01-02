@@ -145,7 +145,13 @@ struct HomeView: View {
                                             style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 20,
                                           style: .continuous)
-                    .stroke(Theme.silverBorder, lineWidth: 1))
+                    .stroke(LinearGradient(
+                        colors: [Theme.silver.opacity(0.5),
+                                  Theme.accent.opacity(0.2)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing), lineWidth: 1))
+                .shadow(color: Color.black.opacity(0.5), radius: 18, y: 9)
+                .shadow(color: Theme.accent.opacity(0.16), radius: 22, y: 2)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -191,9 +197,21 @@ struct HomeView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
                 .background(Capsule().fill(selected
-                    ? Color(red: 0.05, green: 0.45, blue: 0.95)
-                    : Theme.surfaceMuted))
-                .overlay(Capsule().stroke(Theme.silverBorder, lineWidth: 1))
+                    ? LinearGradient(
+                        colors: [Color(red: 0.10, green: 0.62, blue: 1.0),
+                                 Color(red: 0.03, green: 0.32, blue: 0.92)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing)
+                    : LinearGradient(
+                        colors: [Theme.surface, Theme.surfaceMuted],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing)))
+                .overlay(Capsule().stroke(
+                    selected ? Theme.silver.opacity(0.55)
+                        : Theme.silverBorder, lineWidth: 1))
+                .shadow(color: selected
+                        ? Theme.accent.opacity(0.45) : .clear,
+                        radius: 10, y: 3)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
