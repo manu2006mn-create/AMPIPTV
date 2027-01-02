@@ -66,7 +66,8 @@ struct ActivationClient {
         case 401:
             return .unknownDevice
         case 404:
-            return .error("Clientul asociat nu mai există. Spune-i administratorului.")
+            // Client șters din panou: blocare totală, ca dispozitiv șters.
+            return .unknownDevice
         default:
             return .error("Serverul de activare a răspuns cu HTTP \(status). Încearcă din nou.")
         }
@@ -85,7 +86,7 @@ struct ActivationClient {
             return .playlist(text)
         case 202:
             return .waitingPlaylist
-        case 401:
+        case 401, 404:
             return .unknownDevice
         case 403:
             return jsonString(data, "status") == "revoked"

@@ -81,6 +81,44 @@ enum WidgetDestination: String, Equatable {
     }
 }
 
+/// Poarta de acces cerută de Manu: la expirare, dezactivare,
+/// ștergere sau pending, transmisia se oprește complet, chiar cu
+/// lista deja încărcată (inclusiv canal free, muzică, mini-player,
+/// PiP/fundal). Doar răspunsul explicit al serverului blochează;
+/// erorile de rețea/server trecătoare NU blochează sesiunea validă
+/// din cache.
+enum AccessGate {
+    enum Decision: Equatable {
+        case allow
+        case blockExpired
+        case blockRevoked
+        case blockPending
+        case blockDeleted
+        case blockWaitingPlaylist
+    }
+
+    /// Reverificare periodică în timpul folosirii/redării: 5 minute,
+    /// ca Android 1.4.1. Plus reverificare la revenirea în prim-plan.
+    static let recheckIntervalSeconds: UInt64 = 5 * 60
+
+    static func decision(for result: ActivationResult) -> Decision {
+        switch result {
+        case .active(let accessActive):
+            return accessActive ? .allow : .blockExpired
+        case .revoked:
+            return .blockRevoked
+        case .pending:
+            return .blockPending
+        case .unknownDevice:
+            return .blockDeleted
+        case .waitingPlaylist:
+            return .blockWaitingPlaylist
+        case .playlist, .error:
+            return .allow
+        }
+    }
+}
+
 /// Starea aplicației și fluxul de activare, ca în aplicația Android:
 /// e-mail -> cerere în panoul administratorului -> aprobare + listă din
 /// panou -> aplicația primește lista automat și intră în canale.
@@ -236,18 +274,27 @@ final class AppState: ObservableObject {
             loadEpgInBackground()
             startPeriodicAccessChecks()
         case .waitingPlaylist:
-            if phase != .ready { phase = .waitingPlaylist; startPolling() }
+            // Lista retrasă / acces în așteptare: oprire totală,
+            // chiar dacă lista era deja încărcată și reda.
+            suspendAccess(to: .waitingPlaylist)
         case .active(let accessActive) where !accessActive:
             blockAccess(message: "Abonament expirat. Contactează administratorul pentru reînnoire; după reînnoire accesul revine automat.")
         case .revoked:
             blockAccess(message: "Acces dezactivat. Acest dispozitiv a fost dezactivat de administrator; contactează administratorul.")
         case .unknownDevice:
+            // Dispozitiv/client șters: întâi oprim tot și ștergem
+            // cache-ul, abia apoi cerem reactivarea în panou.
+            suspendAccess(to: .inactive(
+                "Acces șters. Acest dispozitiv nu mai are acces; cererea de reactivare a fost trimisă administratorului."))
             if let email = store.ownerEmail {
                 await handle(await client.register(email: email))
             }
         case .error(let message):
+            // Eroare de rețea/server: sesiunea validă din cache rămâne.
             if !silent { errorMessage = message }
-        case .pending, .active:
+        case .pending:
+            suspendAccess(to: .waitingApproval)
+        case .active:
             break
         }
     }
@@ -320,6 +367,10 @@ final class AppState: ObservableObject {
     /// Pornește redarea și notează în istoric doar pornirea unui canal nou
     /// (reluarea din mini-player nu umflă contorul).
     func play(_ channel: Channel) {
+        guard phase == .ready else {
+            playback.stop()
+            return
+        }
         let isNew = playback.play(channel)
         playback.setNowPlayingProgramme(nowProgramme(for: channel)?.title)
         if isNew {
@@ -331,6 +382,7 @@ final class AppState: ObservableObject {
 
     /// Revine la lista primită din panoul administratorului.
     func usePanelPlaylist() {
+        guard phase == .ready else { playback.stop(); return }
         playback.stop()
         store.isCustomPlaylistActive = false
         isCustomPlaylist = false
@@ -345,7 +397,11 @@ final class AppState: ObservableObject {
 
     /// Reafișează playlistul personalizat salvat, dacă există.
     func useCustomPlaylist() {
-        guard let content = store.readCustomPlaylist() else { return }
+        guard phase == .ready,
+              let content = store.readCustomPlaylist() else {
+            playback.stop()
+            return
+        }
         playback.stop()
         store.isCustomPlaylistActive = true
         currentPlaylistContent = content
@@ -366,24 +422,45 @@ final class AppState: ObservableObject {
      * existent readuce accesul automat după reînnoirea din panou.
      */
     func blockAccess(message: String) {
+        suspendAccess(to: .inactive(message))
+    }
+
+    /**
+     * Oprire totală la pierderea accesului (expirat / dezactivat /
+     * șters / pending / fără listă): playerul se oprește imediat
+     * (canalul curent, mod muzică, mini-player, PiP și audio în
+     * fundal, timer de somn, Now Playing — toate prin
+     * `playback.stop()`), canalele din memorie și playlisturile din
+     * cache se șterg, deci niciun canal, nici free, nu mai poate
+     * porni. Favoritele/istoricul rămân local, dar fără canale nu
+     * redau nimic; revin după reînnoire/aprobare.
+     */
+    func suspendAccess(to newPhase: Phase) {
         playback.stop()
         store.clearPlaylist()
         store.clearCustomPlaylist()
         store.isApprovedCached = false
         channels = []
+        epg = nil
         currentPlaylistContent = nil
         isCustomPlaylist = false
         playlistName = "Lista din panou"
-        phase = .inactive(message)
+        pendingWidgetDestination = nil
+        phase = newPhase
         startPolling()
     }
 
-    /// Verificare periodică (15 minute) cât timp aplicația e folosită.
+    /// Verificare periodică la 5 minute cât timp aplicația e
+    /// folosită/redă (inclusiv muzică cu ecranul stins sau PiP:
+    /// redarea audio ține procesul activ). Expirarea în timpul
+    /// redării întrerupe transmisia la această verificare.
     func startPeriodicAccessChecks() {
         guard accessCheckTask == nil else { return }
         accessCheckTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 15 * 60 * 1_000_000_000)
+                try? await Task.sleep(
+                    nanoseconds: AccessGate.recheckIntervalSeconds
+                        * 1_000_000_000)
                 guard let self, !Task.isCancelled else { return }
                 if self.phase == .ready {
                     await self.checkAccessNow()
@@ -392,25 +469,40 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// Verifică abonamentul acum (pornire, periodic, revenire în prim-plan).
-    /// Fără internet nu blochează: doar răspunsul explicit al serverului.
+    /// Verifică abonamentul acum (periodic + revenire în prim-plan).
+    /// Fără internet nu blochează: doar răspunsul explicit al
+    /// serverului (expirat/dezactivat/șters/pending) oprește tot.
     func checkAccessNow() async {
         guard phase == .ready else { return }
         lastAccessCheck = Date()
-        switch await client.status() {
-        case .active(let accessActive) where !accessActive:
-            blockAccess(message: "Abonament expirat. Contactează administratorul pentru reînnoire; după reînnoire accesul revine automat.")
-        case .revoked:
-            blockAccess(message: "Acces dezactivat. Acest dispozitiv a fost dezactivat de administrator; contactează administratorul.")
-        default:
+        let result = await client.status()
+        // Între timp faza se poate schimba (ex. refresh paralel).
+        guard phase == .ready else { return }
+        switch AccessGate.decision(for: result) {
+        case .allow:
             break
+        case .blockExpired:
+            blockAccess(message: "Abonament expirat. Contactează administratorul pentru reînnoire; după reînnoire accesul revine automat.")
+        case .blockRevoked:
+            blockAccess(message: "Acces dezactivat. Acest dispozitiv a fost dezactivat de administrator; contactează administratorul.")
+        case .blockPending:
+            suspendAccess(to: .waitingApproval)
+        case .blockDeleted:
+            suspendAccess(to: .inactive(
+                "Acces șters. Acest dispozitiv nu mai are acces; cererea de reactivare a fost trimisă administratorului."))
+            if let email = store.ownerEmail {
+                await handle(await client.register(email: email))
+            }
+        case .blockWaitingPlaylist:
+            suspendAccess(to: .waitingPlaylist)
         }
     }
 
-    /// Revenire în prim-plan: reverifică, cu throttle de 60 de secunde.
+    /// Revenire în prim-plan: reverifică imediat, fără throttle,
+    /// ca o expirare cât aplicația a stat în fundal să oprească
+    /// transmisia la deschidere, nu la următorul interval.
     func appBecameActive() {
-        guard phase == .ready,
-              Date().timeIntervalSince(lastAccessCheck) > 60 else { return }
+        guard phase == .ready else { return }
         Task { await checkAccessNow() }
     }
 
@@ -579,12 +671,13 @@ final class AppState: ObservableObject {
     private func handle(_ result: ActivationResult) async {
         switch result {
         case .pending:
-            phase = .waitingApproval
-            startPolling()
+            suspendAccess(to: .waitingApproval)
         case .active(let accessActive):
             if accessActive {
                 store.isApprovedCached = true
-                phase = .waitingPlaylist
+                if phase != .ready {
+                    phase = .waitingPlaylist
+                }
                 await refreshFromServer(silent: true)
             } else {
                 blockAccess(message: "Abonament expirat. Contactează administratorul pentru reînnoire; după reînnoire accesul revine automat.")
@@ -592,8 +685,9 @@ final class AppState: ObservableObject {
         case .revoked:
             blockAccess(message: "Acces dezactivat. Acest dispozitiv a fost dezactivat de administrator; contactează administratorul.")
         case .unknownDevice:
+            suspendAccess(to: .inactive(
+                "Acces șters. Acest dispozitiv nu mai are acces; cererea de reactivare a fost trimisă administratorului."))
             if let email = store.ownerEmail {
-                phase = .working("Trimit cererea de activare…")
                 await handle(await client.register(email: email))
             } else {
                 phase = .needsEmail
@@ -610,13 +704,16 @@ final class AppState: ObservableObject {
             stopPolling()
             loadEpgInBackground()
         case .waitingPlaylist:
-            phase = .waitingPlaylist
-            startPolling()
+            suspendAccess(to: .waitingPlaylist)
         case .error(let message):
+            // Eroare de rețea: nu blocăm o sesiune validă deja
+            // încărcată; doar fluxul de activare așteaptă.
+            if phase == .ready {
+                break
+            }
             errorMessage = message
             if store.ownerEmail != nil {
-                phase = .waitingApproval
-                startPolling()
+                suspendAccess(to: .waitingApproval)
             } else {
                 phase = .needsEmail
             }
