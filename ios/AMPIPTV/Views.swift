@@ -73,6 +73,9 @@ struct ContentView: View {
         .onChange(of: scenePhase) { phase in
             if phase == .active { app.appBecameActive() }
         }
+        .onOpenURL { url in
+            app.handleDeepLink(url)
+        }
         .preferredColorScheme(.dark)
         .tint(Theme.accent)
         .task {
@@ -313,6 +316,13 @@ struct MainTabView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 10)
         }
+        .onAppear { applyPendingWidgetDestination() }
+        .onChange(of: app.pendingWidgetDestination) { _ in
+            applyPendingWidgetDestination()
+        }
+        .onChange(of: app.channels.count) { _ in
+            applyPendingWidgetDestination()
+        }
         .onReceive(NotificationCenter.default.publisher(
             for: .ampRestorePictureInPicture)) { _ in
             // PiP cere revenirea în aplicație: redeschidem ecranul
@@ -333,6 +343,59 @@ struct MainTabView: View {
                     showAccountSheet = false
                 })
                 .environmentObject(app)
+        }
+    }
+
+    /// Aplică destinația din widget o singură dată. Muzică și
+    /// Continuă vizionarea așteaptă lista, ca să poată găsi grupul /
+    /// ultimul canal; restul deschid direct tabul cerut, de la rădăcină.
+    private func applyPendingWidgetDestination() {
+        guard let destination = app.pendingWidgetDestination else { return }
+        if (destination == .music || destination == .continueWatching),
+           app.channels.isEmpty {
+            return
+        }
+        app.pendingWidgetDestination = nil
+        showAccountSheet = false
+        switch destination {
+        case .home:
+            selectedTab = .home
+            homePath = []
+        case .live:
+            selectedTab = .channels
+            channelsPath = []
+        case .music:
+            selectedTab = .channels
+            if let group = musicGroup {
+                channelsPath = [.group(name: group.name, section: .live)]
+            } else {
+                channelsPath = []
+            }
+        case .movies:
+            selectedTab = .movies
+            moviesPath = []
+        case .favorites:
+            selectedTab = .favorites
+            favoritesPath = []
+        case .continueWatching:
+            selectedTab = .home
+            if let channel = app.playback.channel
+                ?? app.mostWatched(limit: 1).first {
+                homePath = [.player(channel)]
+            } else {
+                homePath = []
+            }
+        }
+    }
+
+    private var musicGroup: ChannelGroup? {
+        let groups = app.groups(in: .live)
+        let exact = ["Muzică & Radio", "Muzica & Radio", "Muzică", "Muzica"]
+        if let group = groups.first(where: { exact.contains($0.name) }) {
+            return group
+        }
+        return groups.first {
+            ChannelOrdering.normalized($0.name).contains("muzic")
         }
     }
 

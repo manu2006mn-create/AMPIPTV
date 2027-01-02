@@ -9,7 +9,7 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "1.3.1"
-    CURRENT_PROJECT_VERSION: "23"
+    CURRENT_PROJECT_VERSION: "24"
 
 targets:
   AMPIPTV:
@@ -47,6 +47,12 @@ targets:
         UIBackgroundModes:
           - audio
         ITSAppUsesNonExemptEncryption: false
+        # Deep-linkuri din widgetul iOS: ampiptv://live, /music,
+        # /movies, /favorites, /continue, /home.
+        CFBundleURLTypes:
+          - CFBundleURLName: com.ampiptv.app.ios
+            CFBundleURLSchemes:
+              - ampiptv
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.ampiptv.app.ios
@@ -54,6 +60,35 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: ""
+    dependencies:
+      # Widgetul Home Screen, înglobat în .app (PlugIns/*.appex).
+      # Fără entitlements/App Groups: widget static + deep-linkuri,
+      # ca semnarea prin iloader (cont gratuit) să rămână simplă.
+      - target: AMPIPTVWidget
+        embed: true
+
+  AMPIPTVWidget:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - AMPIPTVWidget
+    info:
+      path: AMPIPTVWidget/Info.plist
+      properties:
+        CFBundleDisplayName: AMPIPTV
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.ampiptv.app.ios.widget
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: ""
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
 
   AMPIPTVTests:
     type: bundle.unit-test
@@ -76,6 +111,7 @@ schemes:
     build:
       targets:
         AMPIPTV: all
+        AMPIPTVWidget: all
         AMPIPTVTests: [test]
     test:
       targets:

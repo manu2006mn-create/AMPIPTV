@@ -54,6 +54,33 @@ enum ChannelOrdering {
     }
 }
 
+/// Destinațiile deschise din widgetul iOS (ampiptv://live, /music,
+/// /movies, /favorites, /continue, /home). Widgetul este static și
+/// fără App Groups, deci nu împarte date cu aplicația: trimite doar
+/// destinația, iar aplicația alege canalul/titlul curent din datele ei.
+enum WidgetDestination: String, Equatable {
+    case home
+    case live
+    case music
+    case movies
+    case favorites
+    case continueWatching = "continue"
+
+    init?(url: URL) {
+        guard url.scheme?.lowercased() == "ampiptv" else { return nil }
+        let raw = (url.host ?? url.path)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            .lowercased()
+        if raw.isEmpty {
+            self = .home
+        } else if let destination = WidgetDestination(rawValue: raw) {
+            self = destination
+        } else {
+            return nil
+        }
+    }
+}
+
 /// Starea aplicației și fluxul de activare, ca în aplicația Android:
 /// e-mail -> cerere în panoul administratorului -> aprobare + listă din
 /// panou -> aplicația primește lista automat și intră în canale.
@@ -88,6 +115,9 @@ final class AppState: ObservableObject {
     @Published var epgStatus = "Ghidul TV se încarcă…"
     /// Versiune nouă disponibilă (anunț + îndrumare iloader).
     @Published var updateAvailable: UpdateChecker.RemoteVersion?
+    /// Destinație cerută din widget; rămâne în așteptare până când
+    /// aplicația e gata (activare/listă încărcată), apoi se consumă o dată.
+    @Published var pendingWidgetDestination: WidgetDestination?
     /// Conținutul playlistului afișat acum (pentru sursa EPG url-tvg).
     private var currentPlaylistContent: String?
     private var epgLoading = false
@@ -104,6 +134,12 @@ final class AppState: ObservableObject {
 
     var deviceId: String { store.deviceId() }
     var ownerEmail: String? { store.ownerEmail }
+
+    func handleDeepLink(_ url: URL) {
+        if let destination = WidgetDestination(url: url) {
+            pendingWidgetDestination = destination
+        }
+    }
 
     func start() {
         favorites = store.favorites()
